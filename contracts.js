@@ -3,12 +3,25 @@ const req=d=>Math.ceil(d.demand*d.coef-1e-9),pc=x=>(x*100).toFixed(1)+'%';
 const tbl=(head,rows)=>`<div class="scroll"><table><tr>${head.map(h=>'<th>'+h).join('')}</tr>${rows.join('')||'<tr><td>Nothing yet'}</table></div>`;
 const row=(k,action)=>`<tr><td>${k.producer} → ${k.receiver}<td>${PER[k.first_rnd]}${k.last_rnd>k.first_rnd?' to '+PER[k.last_rnd]:''}<td>${k.qty}<td>${k.treat}% / ${k.trans}%<td>€${k.pay}<td>${k.status}${k.status==='offered'?' by '+k.offered_by:''}<td>${action}</tr>`;
 const HEAD=['Producer → receiver','Periods','t / period','Producer pays treatment / transport','Receiver pays producer','Status',''];
+const DASH=['','8 4','2 4','12 4 2 4'],INK=['#0A0A0A','#FF3EA5','#00818A','#7B2FBE'];
+function chart(history,codes,i,title){
+  const vals=history.flatMap(h=>codes.map(c=>h[c]?.[i]||0)),lo=Math.floor(Math.min(0,...vals)*4)/4,hi=Math.ceil(Math.max(1,...vals)*4)/4;
+  const X=n=>70+(history.length<2?280:n*560/(history.length-1)),Y=v=>220-(v-lo)/(hi-lo)*200;
+  let s=`<svg viewBox="0 0 660 270" width="100%" font-size="13" role="img" aria-label="${title}"><path d="M70 20V220H630" fill="none" stroke="#0A0A0A" stroke-width="3"/>`;
+  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4;s+=`<path d="M70 ${Y(v)}H630" stroke="#0A0A0A" opacity=".2"/><text x="62" y="${Y(v)+4}" text-anchor="end">${Math.round(v*100)}%</text>`}
+  history.forEach((h,n)=>s+=`<text x="${X(n)}" y="238" text-anchor="middle">${n+1}</text>`);
+  codes.forEach((c,n)=>{const st=`stroke="${INK[n%4]}" stroke-width="3" stroke-dasharray="${DASH[(n+Math.floor(n/4))%4]}"`;
+    s+=`<polyline fill="none" ${st} points="${history.map((h,x)=>X(x)+','+Y(h[c]?.[i]||0)).join(' ')}"/>`+history.map((h,x)=>`<circle cx="${X(x)}" cy="${Y(h[c]?.[i]||0)}" r="4" fill="${INK[n%4]}"><title>${c}, period ${x+1}: ${pc(h[c]?.[i]||0)}</title></circle>`).join('')});
+  s+=`<text x="350" y="262" text-anchor="middle">Closed period</text><text transform="translate(14 120) rotate(-90)" text-anchor="middle">Score</text></svg>`;
+  const key=codes.map((c,n)=>`<span class="key"><svg width="36" height="10"><path d="M0 5H36" stroke="${INK[n%4]}" stroke-width="3" stroke-dasharray="${DASH[(n+Math.floor(n/4))%4]}"/></svg> ${c}</span>`).join('');
+  return `<div class="panel"><h3>${title}</h3><p>${key}</p>${s}</div>`;
+}
 function board(history){
-  const last=history.at(-1);if(!last)return'<p>Scores appear after the first round is closed.</p>';
+  const last=history.at(-1);if(!last)return'<p>Scores appear after the first period is closed.</p>';
   const avg=c=>(last[c][0]+last[c][1])/2,codes=Object.keys(last).sort((a,b)=>avg(b)-avg(a));
-  const line=(c,i,n)=>`<polyline fill="none" stroke="hsl(${n*47} 65% 45%)" stroke-width="2" points="${history.map((h,x)=>(20+x*40)+','+(110-100*(h[c]?.[i]||0))).join(' ')} ${history.length<2?'60,'+(110-100*last[c][i]):''}"><title>${c}</title></polyline>`;
-  return '<h2>Ranking</h2>'+tbl(['#','Company','Environmental','Economic'],codes.map((c,n)=>`<tr><td>${n+1}<td style="color:hsl(${Object.keys(last).indexOf(c)*47} 65% 45%)">● ${c}<td>${pc(last[c][0])}<td>${pc(last[c][1])}`))
-   +['Environmental','Economic'].map((t,i)=>`<h3>${t} score by round</h3><svg viewBox="0 0 560 130" width="100%">${Object.keys(last).map((c,n)=>line(c,i,n)).join('')}</svg>`).join('');
+  const group=p=>Object.keys(last).filter(c=>c.startsWith(p)).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  return '<h2>Ranking</h2>'+tbl(['#','Company','Environmental','Economic','Last closed period'],codes.map((c,n)=>`<tr><td>${n+1}<td>${c}<td>${pc(last[c][0])}<td>${pc(last[c][1])}<td>${last[c][2]||'—'}`))
+   +'<h2>Score history</h2>'+[['WP','Producers'],['WR','Receivers']].map(([p,name])=>['environmental','economic'].map((t,i)=>chart(history,group(p),i,`${name}: ${t}`)).join('')).join('');
 }
 let timer;
 const infoPage=group;
@@ -58,10 +71,18 @@ async function close(g){
     for(const k of act.filter(k=>k[side(c)]===c.code)){if(k.first_rnd===t)w+=p.cc+(prod?-1:1)*k.pay;
       if(valid.includes(k))w+=k.qty*p.urc*(prod?k.treat:100-k.treat)/100+k.qty*p.utc*p.dist[k.receiver][k.producer]*(prod?k.trans:100-k.trans)/100}
     const a=totals[c.code]||{u:0,r:0,w:0,o:0};a.u+=u;a.r+=r;a.w+=w;a.o+=r*c.data.cost;totals[c.code]=a;
-    snap[c.code]=[a.r?a.u/a.r:0,a.o?1-a.w/a.o:0]}
+    snap[c.code]=[a.r?a.u/a.r:0,a.o?1-a.w/a.o:0,bad.includes(c.code)?'Over limit, deals ignored':!act.some(k=>k[side(c)]===c.code)?'No agreed contract':u?+u.toFixed(1)+(prod?' t exchanged':' t replaced'):'Partner over limit']}
   must(await db.from('games').update({rnd:t+1,totals,history:[...g.history,snap]}).eq('id',g.id).eq('rnd',t));
   say(bad.length?'Over the limit, deals ignored: '+bad.join(', '):'Period closed.');
 }
+const baseMaster=master;
+master=async function(){
+  clearInterval(timer);await baseMaster();
+  const p=$('pick');if(!p)return;
+  p.insertAdjacentHTML('afterend',' <button id="del" class="danger">Delete this game</button>');
+  $('del').onclick=async()=>{if(!confirm(`Delete "${p.selectedOptions[0].text}" with all its contracts, scores and group links? This cannot be undone.`))return;
+    clearInterval(timer);must(await db.from('games').delete().eq('id',p.value));await master();say('Game deleted.')};
+};
 const baseRoute=route;
 const go=()=>{clearInterval(timer);baseRoute()};
 onhashchange=go;go();
