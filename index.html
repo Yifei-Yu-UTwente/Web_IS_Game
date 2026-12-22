@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Industrial Symbiosis Game</title>
+<style>
+:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;max-width:900px;margin:auto;padding:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.cards div{border:1px solid #0b8f7a;border-radius:8px;padding:10px}.cards b{display:block;font-size:1.5rem}
+.scroll{overflow-x:auto}td,th{padding:4px 6px;text-align:left}input{font:inherit;width:6em}button{font:inherit;padding:6px 12px}
+</style></head><body><h1>Industrial Symbiosis Game</h1><p id="msg" role="status"></p><main id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY),$=id=>document.getElementById(id);
+const say=t=>$('msg').textContent=t;
+const must=({data,error})=>{if(error){say(error.message);throw error}return data};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+// Baseline from the WP1 and WR1 information sheets
+const BASE={producer:{demand:40,coef:0.8,cost:40},receiver:{demand:30,coef:0.9,cost:60,sA:0.6,sB:0.6}};
+const DIST=[[30,50,60,40],[40,30,50,70],[60,40,30,50],[50,60,40,30]]; // rows WR, columns WP
+const LABEL={waste:'Waste type',demand:'Market demand (t)',coef:'Waste or input coefficient',cost:'Discharge or purchase cost (€/t)',sA:'Conversion factor A',sB:'Conversion factor B'};
+
+async function group(token){
+  const g=must(await db.rpc('get_company',{p_token:token}));
+  if(!g)return say('This link is not valid. Ask your game master for a new one.');
+  const d=g.data,p=g.params,prod=g.role==='producer';
+  const cards=[...Object.keys(LABEL).filter(k=>k in d).map(k=>[LABEL[k],d[k]]),
+    [prod?'Waste produced per period (t)':'Input required per period (t)',Math.ceil(d.demand*d.coef-1e-9)],
+    ['Transport (€ per t·km)',p.utc],['Treatment (€ per t)',p.urc],['Transaction (€ per contract)',p.cc]];
+  $('app').innerHTML=`<h2>${esc(g.code)}, ${g.role} in ${esc(g.game)}</h2><div class="cards">${cards.map(([a,b])=>`<div>${a}<b>${esc(b)}</b></div>`).join('')}</div>
+  <h2>Possible partners</h2><table><tr><th>Company<th>Distance (km)${prod?'':'<th>Waste'}</tr>${(g.partners||[]).map(o=>`<tr><td>${esc(o.code)}<td>${esc(prod?p.dist[o.code][g.code]:p.dist[g.code][o.code])}${prod?'':'<td>'+esc(o.waste)}</tr>`).join('')}</table>`;
+}
+
+async function master(){
+  const {data:{session}}=await db.auth.getSession();
+  if(!session){
+    $('app').innerHTML='<h2>Game master sign in</h2><p><input id="em" type="email" placeholder="Email" style="width:16em"> <input id="pw" type="password" placeholder="Password" style="width:12em"> <button id="in">Sign in</button></p>';
+    $('in').onclick=async()=>{must(await db.auth.signInWithPassword({email:$('em').value,password:$('pw').value}));say('');master()};
+    return;
+  }
+  const games=must(await db.from('games').select('*').order('created_at',{ascending:false}));
+  $('app').innerHTML=`<h2>New game</h2><p>Name <input id="name" value="Class game" style="width:12em"> Producers <input id="np" type="number" min="1" value="4"> Receivers <input id="nr" type="number" min="1" value="4"> Variation ±% <input id="var" type="number" min="0" max="50" value="10"> <button id="new">Create game and links</button></p>
+  ${games.length?`<h2>Your games</h2><select id="pick">${games.map(g=>`<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select><div id="list"></div>`:''}`;
+  $('new').onclick=create;
+  if(games.length){const show=()=>list(games.find(g=>g.id===$('pick').value));$('pick').onchange=show;show()}
+}
+
+async function create(){
+  $('new').disabled=true;
+  const np=Math.max(1,+$('np').value),nr=Math.max(1,+$('nr').value),v=+$('var').value/100;
+  const vary=(x,dec)=>+(x*(1+v*(2*Math.random()-1))).toFixed(dec);
+  const rows=[],dist={};
+  for(const [role,n,pre] of [['producer',np,'WP'],['receiver',nr,'WR']])for(let i=1;i<=n;i++){
+    const data={};for(const [k,x] of Object.entries(BASE[role]))data[k]=Math.min(k==='coef'||k[0]==='s'?1:Infinity,vary(x,k==='demand'||k==='cost'?0:2));
+    if(role==='producer')data.waste=i%2?'A':'B';
+    rows.push({code:pre+i,role,data});
+  }
+  for(let r=0;r<nr;r++){dist['WR'+(r+1)]={};for(let p=0;p<np;p++)dist['WR'+(r+1)]['WP'+(p+1)]=DIST[r%4][p%4]}
+  const g=must(await db.from('games').insert({name:$('name').value,params:{utc:1,urc:2,cc:120,dist}}).select().single());
+  must(await db.from('companies').insert(rows.map(x=>({...x,game_id:g.id}))));
+  say('Game created.');master();
+}
+
+async function list(g){
+  const cs=must(await db.from('companies').select('*').eq('game_id',g.id).order('code'));
+  const url=c=>location.href.split('#')[0]+'#'+c.token;
+  $('list').innerHTML=['producer','receiver'].map(role=>{const some=cs.filter(c=>c.role===role),keys=Object.keys(BASE[role]);
+    return `<h3>${role}s</h3><div class="scroll"><table><tr><th>Company${keys.map(k=>'<th>'+LABEL[k]).join('')}<th>Group link</tr>${some.map(c=>`<tr><td>${c.code}${c.data.waste?' ('+c.data.waste+')':''}${keys.map(k=>`<td><input type="number" step="any" min="0" data-id="${c.id}" data-k="${k}" value="${esc(c.data[k])}">`).join('')}<td><button data-url="${url(c)}">Copy link</button></tr>`).join('')}</table></div>`}).join('');
+  $('list').onchange=async e=>{const t=e.target,c=cs.find(x=>x.id===t.dataset.id);if(!c)return;c.data[t.dataset.k]=+t.value;must(await db.from('companies').update({data:c.data}).eq('id',c.id));say('Saved '+c.code+'.')};
+  $('list').onclick=async e=>{const u=e.target.dataset.url;if(u){await navigator.clipboard.writeText(u);say('Link copied.')}};
+}
+
+const route=()=>{say('');location.hash.length>1?group(location.hash.slice(1)):master()};
+onhashchange=route;route();
+</script></body></html>
