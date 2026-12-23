@@ -334,6 +334,71 @@ master = async function () {
     say("Game deleted.");
   };
 };
+// Game master view: tabs, parallel games and a warning before adding one
+document.head.insertAdjacentHTML("beforeend", `<style>[hidden]{display:none!important}
+.tabs{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:4px;background:#f6f3ea;padding:8px 0}
+.tabs button{background:#fff}.tabs button[aria-pressed=true]{background:var(--k);color:#fff}</style>`);
+let tab = "list", gameList = [];
+const TABS = [["new", "New game"], ["list", "Companies & links"], ["round", "Period & contracts"], ["scores", "Results"]];
+function showTab() {
+  const form = $("setup"), nav = $("tabs");
+  if (!form || !nav) return;
+  form.previousElementSibling.hidden = form.hidden = tab !== "new";
+  for (const id of ["list", "round", "scores"]) if ($(id)) $(id).hidden = tab !== id;
+  nav.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tab === tab));
+}
+const roundList = list;
+list = async function (game) {
+  const done = roundList(game);
+  showTab();
+  await done;
+  showTab();
+};
+const deleteMaster = master;
+master = async function () {
+  await deleteMaster();
+  const form = $("setup");
+  if (!form) return;
+  gameList = must(await db.from("games").select("id,name,rnd,created_at").order("created_at", { ascending: false }));
+  if (!form.isConnected || $("tabs")) return;
+  const pick = $("pick");
+  if (pick) {
+    for (const o of pick.options) {
+      const g = gameList.find((x) => x.id === o.value);
+      if (g) o.text = `${g.name} · ${g.rnd > 13 ? "finished" : "period " + (g.rnd + 1)} · created ${new Date(g.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`;
+    }
+    pick.previousElementSibling.textContent = `Your games (${gameList.length})`;
+    $("app").prepend(pick.previousElementSibling, pick, $("del"));
+  } else tab = "new";
+  $("name").value = "Class game " + (gameList.length + 1);
+  form.previousElementSibling.insertAdjacentHTML("beforebegin",
+    `<nav id="tabs" class="tabs">${TABS.filter(([id]) => pick || id === "new").map(([id, t]) => `<button type="button" data-tab="${id}">${t}</button>`).join("")}</nav>`);
+  $("tabs").onclick = (e) => {
+    if (!e.target.dataset.tab) return;
+    tab = e.target.dataset.tab;
+    showTab();
+  };
+  showTab();
+};
+const baseCreate = create;
+create = async function () {
+  const running = gameList.filter((g) => g.rnd <= 13);
+  if (running.length) {
+    document.body.insertAdjacentHTML("beforeend",
+      `<dialog class="panel" style="margin:auto;max-width:min(440px,90vw)"><h3>Create another game?</h3>
+      <p>${running.length === 1 ? "One game is" : running.length + " games are"} already running: ${running.map((g) => esc(g.name)).join(", ")}. Existing games, scores and links stay as they are.</p>
+      <form method="dialog"><button value="no" autofocus>Cancel</button> <button value="yes">Create new game</button></form></dialog>`);
+    const d = document.body.lastElementChild;
+    const ok = await new Promise((resolve) => {
+      d.addEventListener("close", () => resolve(d.returnValue === "yes"), { once: true });
+      d.showModal();
+    });
+    d.remove();
+    if (!ok) return;
+  }
+  tab = "list";
+  await baseCreate();
+};
 window.addEventListener("unhandledrejection", (e) =>
   say(e.reason?.message || "Connection failed. Please retry."),
 );
