@@ -1,86 +1,538 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Industrial Symbiosis Game</title>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
-<style>
-:root{color-scheme:light;--k:#0A0A0A}*{box-sizing:border-box}
-body{font:16px/1.6 "Space Grotesk",Inter,sans-serif;background:#FFFEF0;color:var(--k);max-width:1000px;margin:auto;padding:24px 16px}
-h1,h2,h3{text-transform:uppercase;letter-spacing:-.02em;line-height:1.05}
-h1{font-size:clamp(34px,6vw,60px);background:#FFE600;padding:16px 20px}
-h2{font-size:clamp(24px,4vw,36px);margin:48px 0 16px}h3{font-size:18px;margin:0 0 12px}
-h1,table,.cards div,.panel,button,input,select{border:3px solid var(--k);border-radius:4px;box-shadow:5px 5px 0 var(--k)}
-.scroll{overflow-x:auto;padding:0 8px 8px 0}table{border-collapse:collapse;background:#fff;min-width:60%}
-th{background:var(--k);color:#fff;font-size:12px;text-transform:uppercase;letter-spacing:.08em}th,td{padding:8px 12px;text-align:left;border-bottom:2px solid var(--k)}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
-.cards div{padding:16px;background:#FFDB58;font-size:13px;font-weight:700;text-transform:uppercase}.cards div:nth-child(3n+2){background:#87CEEB}.cards div:nth-child(3n){background:#FFC0CB}
-.cards b{display:block;font-size:36px}.panel{background:#fff;padding:20px;margin:0 0 24px}.key{margin-right:16px;white-space:nowrap}
-input,select,button{font:inherit;background:#fff;color:var(--k);padding:6px 10px;margin:4px;box-shadow:3px 3px 0 var(--k)}input{width:7em}
-input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid var(--k);outline-offset:4px}
-button{background:#FFE600;font-weight:700;cursor:pointer}button:active{transform:translate(3px,3px);box-shadow:none}button.danger{background:#FF3EA5}
-@media(hover:hover){button:hover{transform:translate(1px,1px);box-shadow:2px 2px 0 var(--k)}}
-#msg:not(:empty){background:#87CEEB;border:3px solid var(--k);padding:8px 14px;font-weight:700}
-</style></head><body><h1>Industrial Symbiosis Game</h1><p id="msg" role="status"></p><main id="app"></main>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
-<script src="config.js"></script>
-<script>
-const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY),$=id=>document.getElementById(id);
-const say=t=>$('msg').textContent=t;
-const must=({data,error})=>{if(error){say(error.message);throw error}return data};
-const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
-// Baseline from the WP1 and WR1 information sheets
-const BASE={producer:{demand:40,coef:0.8,cost:40},receiver:{demand:30,coef:0.9,cost:60,sA:0.6,sB:0.6}};
-const DIST=[[30,50,60,40],[40,30,50,70],[60,40,30,50],[50,60,40,30]]; // rows WR, columns WP
-const LABEL={waste:'Waste type',demand:'Market demand (t)',coef:'Waste or input coefficient',cost:'Discharge or purchase cost (€/t)',sA:'Conversion factor A',sB:'Conversion factor B'};
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Industrial Symbiosis Game</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        color-scheme: light;
+        --k: #293c38;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font:
+          16px/1.6 "Space Grotesk",
+          Inter,
+          sans-serif;
+        background: #f6f3ea;
+        color: var(--k);
+        max-width: 1000px;
+        margin: auto;
+        padding: 24px 16px;
+      }
+      h1,
+      h2,
+      h3 {
+        text-transform: uppercase;
+        letter-spacing: -0.02em;
+        line-height: 1.05;
+      }
+      h1 {
+        font-size: clamp(34px, 6vw, 60px);
+        background: #c5d9ca;
+        padding: 16px 20px;
+      }
+      h2 {
+        font-size: clamp(24px, 4vw, 36px);
+        margin: 48px 0 16px;
+      }
+      h3 {
+        font-size: 18px;
+        margin: 0 0 12px;
+      }
+      h1,
+      table,
+      .cards div,
+      .panel,
+      button,
+      input,
+      select {
+        border: 2px solid var(--k);
+        border-radius: 4px;
+        box-shadow: 3px 4px 0 var(--k);
+      }
+      .scroll {
+        overflow-x: auto;
+        padding: 0 8px 8px 0;
+      }
+      table {
+        border-collapse: collapse;
+        background: #fff;
+        min-width: 60%;
+      }
+      th {
+        background: var(--k);
+        color: #fff;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      th,
+      td {
+        padding: 8px 12px;
+        text-align: left;
+        border-bottom: 2px solid var(--k);
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 12px;
+      }
+      .cards div {
+        padding: 16px;
+        background: #ede8d9;
+        font-size: 13px;
+        font-weight: 700;
+        text-transform: uppercase;
+      }
+      .cards div:nth-child(3n + 2) {
+        background: #dfe9e6;
+      }
+      .cards div:nth-child(3n) {
+        background: #ede8d9;
+      }
+      .cards b {
+        display: block;
+        font-size: 28px;
+      }
+      .panel {
+        background: #fff;
+        padding: 20px;
+        margin: 0 0 24px;
+      }
+      .key {
+        margin-right: 16px;
+        white-space: nowrap;
+      }
+      input,
+      select,
+      button {
+        font: inherit;
+        background: #fff;
+        color: var(--k);
+        padding: 6px 10px;
+        margin: 4px;
+        box-shadow: 3px 3px 0 var(--k);
+      }
+      input {
+        width: 7em;
+      }
+      input:focus-visible,
+      select:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--k);
+        outline-offset: 4px;
+      }
+      button {
+        background: #c5d9ca;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button:active {
+        transform: translate(3px, 3px);
+        box-shadow: none;
+      }
+      button.danger {
+        background: #eccac0;
+      }
+      @media (hover: hover) {
+        button:hover {
+          transform: translate(1px, 1px);
+          box-shadow: 2px 2px 0 var(--k);
+        }
+      }
+      #msg:not(:empty) {
+        background: #dfe9e6;
+        border: 2px solid var(--k);
+        padding: 8px 14px;
+        font-weight: 700;
+      }
+      body {
+        background-image: radial-gradient(#34494315 0.9px, transparent 1px);
+        background-size: 16px 16px;
+      }
+      h1 {
+        font-size: clamp(24px, 5vw, 44px);
+        text-transform: none;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        transform: rotate(-0.55deg);
+        margin: 8px 0 28px;
+        border-radius: 10px 26px 9px 16px;
+      }
+      h1 svg {
+        width: 68px;
+        flex: none;
+      }
+      h2 {
+        font-size: 26px;
+        text-transform: none;
+        margin: 32px 0 16px;
+      }
+      .cards div,
+      .panel,
+      button {
+        border-radius: 10px 6px 12px 7px;
+      }
+      .cards div {
+        padding: 10px 14px;
+      }
+      .cards {
+        grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+      }
+      summary {
+        cursor: pointer;
+        font-weight: bold;
+      }
+      details {
+        margin: 12px 0;
+      }
+      label {
+        display: inline-flex;
+        flex-direction: column;
+        font-size: 14px;
+        font-weight: 500;
+        margin: 4px;
+        vertical-align: bottom;
+      }
+      input,
+      select {
+        max-width: 100%;
+        box-shadow: 1px 2px 0 var(--k);
+      }
+      table {
+        width: 100%;
+      }
+      td,
+      th {
+        padding: 7px 9px;
+      }
+      #msg:not(:empty) {
+        position: sticky;
+        top: 4px;
+        z-index: 2;
+      }
+      .plots {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
+        gap: 18px;
+      }
+      .plots .panel {
+        min-width: 0;
+        padding: 12px;
+      }
+      .plots table {
+        font-size: 14px;
+      }
+      button:disabled {
+        opacity: 0.55;
+      }
+      small {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>
+      <svg
+        viewBox="0 0 80 68"
+        fill="#faf8ed"
+        stroke="currentColor"
+        stroke-width="3"
+        stroke-linejoin="round"
+        stroke-linecap="round"
+        aria-hidden="true"
+      >
+        <path d="M5 60L6 30 23 19 24 31 42 20 42 32 55 31 57 9 68 9 71 59Z" />
+        <path
+          d="M18 43v3m26-3v3M26 48q5 7 10 0M54 42h9v10h-9zM12 15Q25 -1 46 10m-6-8 7 9-10 2"
+          fill="none"
+        /></svg
+      >Industrial Symbiosis Game
+    </h1>
+    <p id="msg" role="status"></p>
+    <dialog id="deleteDialog" class="panel" style="margin:auto;max-width:min(440px,90vw)" aria-labelledby="deleteTitle">
+      <h3 id="deleteTitle">Delete this game?</h3>
+      <p id="deleteText"></p>
+      <form method="dialog">
+        <button value="cancel" autofocus>Cancel</button>
+        <button value="delete" class="danger">Delete game</button>
+      </form>
+    </dialog>
+    <main id="app"></main>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+    <script src="config.js"></script>
+    <script>
+      const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY),
+        $ = (id) => document.getElementById(id);
+      const say = (t) => {
+        $("msg").textContent = t;
+        if (t) scrollTo(0, 0);
+      };
+      // Keep field feedback in English regardless of browser locale.
+      let reporting = false;
+      document.addEventListener("invalid", (event) => {
+        event.preventDefault();
+        if (reporting) return;
+        reporting = true;
+        setTimeout(() => { reporting = false; }, 0);
+        const field = event.target;
+        const v = field.validity;
+        const label = field.labels?.[0]?.textContent.trim() ||
+          (field.dataset.r ? "Route distance" : LABEL[field.dataset.k]) || "Value";
+        const hint = v.rangeUnderflow ? "Enter at least " + field.min + "." :
+          v.rangeOverflow ? "Enter no more than " + field.max + "." :
+          v.stepMismatch ? (field.step === "0.01" || field.step === ".01" ?
+            "Use at most two decimal places." : "Enter a whole number.") :
+          field.type === "number" ? "Enter a valid number." : "Enter a value.";
+        say(label + " — " + hint);
+        field.focus({preventScroll:true});
+      }, true);
+      const must = ({ data, error }) => {
+        if (error) {
+          say(error.message);
+          throw error;
+        }
+        return data;
+      };
+      const esc = (s) =>
+        String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+      // Classroom preset
+      const BASE = {
+        producer: { demand: 40, coef: 0.75, cost: 40 },
+        receiver: { demand: 30, coef: 0.8, cost: 60, sA: 0.8, sB: 0.8 },
+      };
+      const DIST = [
+        [30, 50, 90, 40],
+        [40, 30, 50, 90],
+        [90, 40, 30, 50],
+        [50, 90, 40, 30],
+      ]; // rows WR, columns WP
+      const LABEL = {
+        waste: "Waste type",
+        demand: "Market demand (t)",
+        coef: "Waste or input coefficient",
+        cost: "Discharge or purchase cost (€/t)",
+        sA: "Conversion factor A",
+        sB: "Conversion factor B",
+      };
 
-async function group(token){
-  const g=must(await db.rpc('get_company',{p_token:token}));
-  if(!g)return say('This link is not valid. Ask your game master for a new one.');
-  const d=g.data,p=g.params,prod=g.role==='producer';
-  const cards=[...Object.keys(LABEL).filter(k=>k in d).map(k=>[LABEL[k],d[k]]),
-    [prod?'Waste produced per period (t)':'Input required per period (t)',Math.ceil(d.demand*d.coef-1e-9)],
-    ['Transport (€ per t·km)',p.utc],['Treatment (€ per t)',p.urc],['Transaction (€ per contract)',p.cc]];
-  $('app').innerHTML=`<h2>${esc(g.code)}, ${g.role} in ${esc(g.game)}</h2><div class="cards">${cards.map(([a,b])=>`<div>${a}<b>${esc(b)}</b></div>`).join('')}</div>
-  <h2>Possible partners</h2><table><tr><th>Company<th>Distance (km)${prod?'':'<th>Waste'}</tr>${(g.partners||[]).map(o=>`<tr><td>${esc(o.code)}<td>${esc(prod?p.dist[o.code][g.code]:p.dist[g.code][o.code])}${prod?'':'<td>'+esc(o.waste)}</tr>`).join('')}</table>`;
-}
+      async function group(token) {
+        const g = must(await db.rpc("get_company", { p_token: token }));
+        if (!g)
+          return say(
+            "This link is not valid. Ask your game master for a new one.",
+          );
+        const d = g.data,
+          p = g.params,
+          prod = g.role === "producer";
+        const cards = [
+          ...Object.keys(LABEL)
+            .filter((k) => k in d)
+            .map((k) => [LABEL[k], d[k]]),
+          [
+            prod
+              ? "Waste produced per period (t)"
+              : "Input required per period (t)",
+            Math.ceil(d.demand * d.coef - 1e-9),
+          ],
+          ["Transport (€ per t·km)", p.utc],
+          ["Treatment (€ per t)", p.urc],
+          ["Signing fee (€ per side, once)", p.cc],
+        ];
+        $("app").innerHTML =
+          `<h2>${esc(g.code)}, ${prod ? "provider" : "receiver"} in ${esc(g.game)}</h2><div class="cards">${cards.map(([a, b]) => `<div>${a}<b>${esc(b)}</b></div>`).join("")}</div>
+  <h2>Possible partners</h2><table><tr><th>Company<th>Distance (km)${prod ? "" : "<th>Waste"}</tr>${(g.partners || []).map((o) => `<tr><td>${esc(o.code)}<td>${esc(prod ? p.dist[o.code][g.code] : p.dist[g.code][o.code])}${prod ? "" : "<td>" + esc(o.waste)}</tr>`).join("")}</table>`;
+        return g;
+      }
 
-async function master(){
-  const {data:{session}}=await db.auth.getSession();
-  if(!session){
-    $('app').innerHTML='<h2>Game master sign in</h2><p><input id="em" type="email" placeholder="Email" style="width:16em"> <input id="pw" type="password" placeholder="Password" style="width:12em"> <button id="in">Sign in</button></p>';
-    $('in').onclick=async()=>{must(await db.auth.signInWithPassword({email:$('em').value,password:$('pw').value}));say('');master()};
-    return;
-  }
-  const games=must(await db.from('games').select('*').order('created_at',{ascending:false}));
-  $('app').innerHTML=`<h2>New game</h2><p>Name <input id="name" value="Class game" style="width:12em"> Producers <input id="np" type="number" min="1" value="4"> Receivers <input id="nr" type="number" min="1" value="4"> Variation ±% <input id="var" type="number" min="0" max="50" value="10"> <button id="new">Create game and links</button></p>
-  ${games.length?`<h2>Your games</h2><select id="pick">${games.map(g=>`<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select><div id="list"></div>`:''}`;
-  $('new').onclick=create;
-  if(games.length){const show=()=>list(games.find(g=>g.id===$('pick').value));$('pick').onchange=show;show()}
-}
+      async function master() {
+        const {
+          data: { session },
+        } = await db.auth.getSession();
+        if (!session) {
+          $("app").innerHTML =
+            '<h2>Game master sign in</h2><p><input id="em" type="email" placeholder="Email" style="width:16em"> <input id="pw" type="password" placeholder="Password" style="width:12em"> <button id="in">Sign in</button></p>';
+          $("in").onclick = async () => {
+            must(
+              await db.auth.signInWithPassword({
+                email: $("em").value,
+                password: $("pw").value,
+              }),
+            );
+            say("");
+            master();
+          };
+          return;
+        }
+        const games = must(
+          await db
+            .from("games")
+            .select("*")
+            .order("created_at", { ascending: false }),
+        );
+        $("app").innerHTML =
+          `<h2>Start a classroom game</h2><form id="setup" class="panel">
+<p>Each provider has 30 t of waste. Each receiver needs 24 t of input. At 80% recovery, one full shipment meets that demand. Try a nearby partner first, then compare a longer route.</p>
+<label>Name<input id="name" required value="Class game" style="width:12em"></label>
+<label>Providers<input id="np" type="number" required min="1" max="50" value="4"></label>
+<label>Receivers<input id="nr" type="number" required min="1" max="50" value="4"></label>
+<details><summary>Adjust classroom defaults</summary>
+${[
+  ["var", "Random variation ±%", 0, 50],
+  ["utc", "Transport €/t·km", 1],
+  ["urc", "Treatment €/t", 2],
+  ["cc", "Signing fee per side €", 120],
+]
+  .map(
+    ([id, title, v, max]) =>
+      `<label>${title}<input id="${id}" type="number" required min="0" step=".01" max="${max ?? 100000}" value="${v}"></label>`,
+  )
+  .join("")}
+<small>Variation applies to company values. Adjust individual values and route distances after creation, before the first offer or close.</small></details>
+<button id="new">Create game and links</button></form>
+  ${games.length ? `<h2>Your games</h2><select id="pick">${games.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select><div id="list"></div>` : ""}`;
+        $("setup").onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            await create();
+          } finally {
+            if ($("new")) $("new").disabled = false;
+          }
+        };
+        if (games.length) {
+          const show = () => list(games.find((g) => g.id === $("pick").value));
+          $("pick").onchange = show;
+          show();
+        }
+      }
 
-async function create(){
-  $('new').disabled=true;
-  const np=Math.max(1,+$('np').value),nr=Math.max(1,+$('nr').value),v=+$('var').value/100;
-  const vary=(x,dec)=>+(x*(1+v*(2*Math.random()-1))).toFixed(dec);
-  const rows=[],dist={};
-  for(const [role,n,pre] of [['producer',np,'WP'],['receiver',nr,'WR']])for(let i=1;i<=n;i++){
-    const data={};for(const [k,x] of Object.entries(BASE[role]))data[k]=Math.min(k==='coef'||k[0]==='s'?1:Infinity,vary(x,k==='demand'||k==='cost'?0:2));
-    if(role==='producer')data.waste=i%2?'A':'B';
-    rows.push({code:pre+i,role,data});
-  }
-  for(let r=0;r<nr;r++){dist['WR'+(r+1)]={};for(let p=0;p<np;p++)dist['WR'+(r+1)]['WP'+(p+1)]=DIST[r%4][p%4]}
-  const g=must(await db.from('games').insert({name:$('name').value,params:{utc:1,urc:2,cc:120,dist}}).select().single());
-  must(await db.from('companies').insert(rows.map(x=>({...x,game_id:g.id}))));
-  say('Game created.');master();
-}
+      async function create() {
+        $("new").disabled = true;
+        const np = Math.max(1, +$("np").value),
+          nr = Math.max(1, +$("nr").value),
+          v = +$("var").value / 100;
+        const vary = (x, dec) =>
+          +(x * (1 + v * (2 * Math.random() - 1))).toFixed(dec);
+        const rows = [],
+          dist = {};
+        for (const [role, n, pre] of [
+          ["producer", np, "WP"],
+          ["receiver", nr, "WR"],
+        ])
+          for (let i = 1; i <= n; i++) {
+            const data = {};
+            for (const [k, x] of Object.entries(BASE[role]))
+              data[k] = Math.min(
+                k === "coef" || k[0] === "s" ? 1 : Infinity,
+                vary(x, k === "demand" || k === "cost" ? 0 : 2),
+              );
+            if (role === "producer") data.waste = i % 2 ? "A" : "B";
+            rows.push({ code: pre + i, role, data });
+          }
+        for (let r = 0; r < nr; r++) {
+          dist["WR" + (r + 1)] = {};
+          for (let p = 0; p < np; p++)
+            dist["WR" + (r + 1)]["WP" + (p + 1)] = DIST[r % 4][p % 4];
+        }
+        const g = must(
+          await db
+            .from("games")
+            .insert({
+              name: $("name").value,
+              params: {
+                utc: +$("utc").value,
+                urc: +$("urc").value,
+                cc: +$("cc").value,
+                dist,
+              },
+            })
+            .select()
+            .single(),
+        );
+        must(
+          await db
+            .from("companies")
+            .insert(rows.map((x) => ({ ...x, game_id: g.id }))),
+        );
+        say("Game created.");
+        master();
+      }
 
-async function list(g){
-  const cs=must(await db.from('companies').select('*').eq('game_id',g.id).order('code'));
-  const url=c=>location.href.split('#')[0]+'#'+c.token;
-  $('list').innerHTML=['producer','receiver'].map(role=>{const some=cs.filter(c=>c.role===role),keys=Object.keys(BASE[role]);
-    return `<h3>${role}s</h3><div class="scroll"><table><tr><th>Company${keys.map(k=>'<th>'+LABEL[k]).join('')}<th>Group link</tr>${some.map(c=>`<tr><td>${c.code}${c.data.waste?' ('+c.data.waste+')':''}${keys.map(k=>`<td><input type="number" step="any" min="0" data-id="${c.id}" data-k="${k}" value="${esc(c.data[k])}">`).join('')}<td><button data-url="${url(c)}">Copy link</button></tr>`).join('')}</table></div>`}).join('');
-  $('list').onchange=async e=>{const t=e.target,c=cs.find(x=>x.id===t.dataset.id);if(!c)return;c.data[t.dataset.k]=+t.value;must(await db.from('companies').update({data:c.data}).eq('id',c.id));say('Saved '+c.code+'.')};
-  $('list').onclick=async e=>{const u=e.target.dataset.url;if(u){await navigator.clipboard.writeText(u);say('Link copied.')}};
-}
+      async function list(g) {
+        const cs = must(
+          await db
+            .from("companies")
+            .select("*")
+            .eq("game_id", g.id)
+            .order("code"),
+        );
+        const url = (c) => location.href.split("#")[0] + "#" + c.token;
+        if ($("pick")?.value !== g.id) return;
+        const dist = g.params.dist,
+          cols = Object.keys(Object.values(dist)[0] || {});
+        $("list").innerHTML =
+          `<p>Transport €${g.params.utc}/t·km · Treatment €${g.params.urc}/t · Signing €${g.params.cc} per side. Settings lock at the first offer or close.</p>
+  <details><summary>Route distances (km)</summary><div class="scroll"><table><tr><th>Route${cols.map((p) => "<th>" + p).join("")}</tr>
+  ${Object.entries(dist)
+    .map(
+      ([r, ds]) =>
+        `<tr><td>${r}${cols.map((p) => `<td><input type="number" min="0" step=".01" required data-r="${r}" data-p="${p}" value="${ds[p]}">`).join("")}</tr>`,
+    )
+    .join("")}</table></div></details>` +
+          ["producer", "receiver"]
+            .map((role) => {
+              const some = cs.filter((c) => c.role === role),
+                keys = Object.keys(BASE[role]);
+              return `<h3>${role === "producer" ? "Providers" : "Receivers"}</h3><div class="scroll"><table><tr><th>Company${keys.map((k) => "<th>" + LABEL[k]).join("")}<th>Group link</tr>${some.map((c) => `<tr><td>${c.code}${c.data.waste ? " (" + c.data.waste + ")" : ""}${keys.map((k) => `<td><input type="number" step=".01" min=".01" required max="${k === "coef" || k.startsWith("s") ? 1 : 100000}" data-id="${c.id}" data-k="${k}" value="${esc(c.data[k])}">`).join("")}<td><button data-url="${url(c)}">Copy link</button></tr>`).join("")}</table></div>`;
+            })
+            .join("");
+        $("list").onchange = async (e) => {
+          const t = e.target,
+            { r, p, id, k } = t.dataset,
+            c = cs.find((x) => x.id === id);
+          const obj = r ? dist[r] : c.data,
+            key = r ? p : k,
+            old = obj[key];
+          if (!t.checkValidity()) {
+            t.value = old;
+            return;
+          }
+          obj[key] = +t.value;
+          try {
+            must(
+              await (r
+                ? db.from("games").update({ params: g.params }).eq("id", g.id)
+                : db.from("companies").update({ data: c.data }).eq("id", id)),
+            );
+            say("Saved.");
+          } catch (err) {
+            obj[key] = old;
+            t.value = old;
+          }
+        };
+        $("list").onclick = async (e) => {
+          const u = e.target.dataset.url;
+          if (u) {
+            await navigator.clipboard.writeText(u);
+            say("Link copied.");
+          }
+        };
+      }
 
-const route=()=>{say('');location.hash.length>1?group(location.hash.slice(1)):master()};
-
-</script><script src="contracts.js"></script></body></html>
+      const route = () => {
+        say("");
+        location.hash.length > 1 ? group(location.hash.slice(1)) : master();
+      };
+    </script>
+    <script src="contracts.js"></script>
+  </body>
+</html>
