@@ -84,13 +84,19 @@ function showResults(g) {
     $("scores").innerHTML = `<h2>Results: all groups</h2>` + board(g.history) + ranking(g.history);
     return;
   }
-  $("all").innerHTML = `<h2>All Groups</h2>` + board(g.history) + ranking(g.history);
   const render = (i, open) => {
-    $("scores").innerHTML = `<h2>My scores</h2>` + board(g.history, g.code) + work(g, i);
+    const mine = groupTab === "mine";
+    $("scores").innerHTML = `<h2>${mine ? "My scores" : "All groups"}</h2><p class="switch"><button type="button" data-view="mine" aria-pressed="${mine}">My scores</button> <button type="button" data-view="all" aria-pressed="${!mine}">All groups</button></p>` +
+      (mine ? board(g.history, g.code) + work(g, i) : board(g.history) + ranking(g.history));
     if (open) $("scores").querySelector("details").open = true;
   };
   render(g.history.length - 1);
   $("scores").onchange = (e) => render(+e.target.value, true);
+  $("scores").onclick = (e) => {
+    if (!e.target.dataset.view) return;
+    groupTab = e.target.dataset.view;
+    render(g.history.length - 1);
+  };
 }
 let timer;
 const infoPage = group;
@@ -99,6 +105,8 @@ group = async function (token) {
   let g = await infoPage(token);
   if (!g) return;
   setTitle(g.game);
+  $("app").querySelector("h2").textContent = g.code;
+  const open = must(await db.rpc("is_round_open", { p_token: token }));
   const start = g.rnd,
     prod = g.role === "producer",
     opts = PER.map((p, i) =>
@@ -108,7 +116,7 @@ group = async function (token) {
     `<label>${t} <input id="${id}" type="number" required step=".01" min="0" value="${v}"></label> `;
   $("app").insertAdjacentHTML(
     "beforeend",
-    `<section id="offer"><h2>Make an offer</h2><p><label>Partner <select id="to">${(g.partners || []).map((o) => `<option>${o.code}</option>`).join("")}</select></label> <label>From <select id="f">${opts}</select></label> <label>Until <select id="l">${opts}</select></label></p><p>${num("Tonnes per period", "q", 10)}${num("You pay treatment %", "g", 50)}${num("You pay transport %", "a", 50)}<label>One-off payment <select id="dir"><option value="me">You pay the ${prod ? "receiver" : "provider"}</option><option value="them">The ${prod ? "receiver" : "provider"} pays you</option></select></label> ${num("Amount € (once)", "pay", 0)}</p><div id="guide" class="panel"></div><button id="send">Send offer</button></section><div id="live"></div><div id="scores"></div><div id="all" hidden></div>`,
+    `<section id="offer"><h2>Make an offer</h2><p><label>Partner <select id="to">${(g.partners || []).map((o) => `<option>${o.code}</option>`).join("")}</select></label> <label>From <select id="f">${opts}</select></label> <label>Until <select id="l">${opts}</select></label></p><p>${num("Tonnes per period", "q", 10)}${num("You pay treatment %", "g", 50)}${num("You pay transport %", "a", 50)}<label>One-off payment <select id="dir"><option value="me">You pay the ${prod ? "receiver" : "provider"}</option><option value="them">The ${prod ? "receiver" : "provider"} pays you</option></select></label> ${num("Amount € (once)", "pay", 0)}</p><div id="guide" class="panel"></div><button id="send">Send offer</button></section><div id="live"></div><div id="scores"></div>`,
   );
   const guide = () => {
     const partner = $("to").value,
@@ -136,7 +144,7 @@ group = async function (token) {
       sessionStorage.getItem(notesKey(start - 1));
     $("scores").before(note);
   }
-  if (start >= PER.length) $("offer").remove();
+  if (start >= PER.length || !open) $("offer").remove();
   else {
     $("guide").insertAdjacentHTML(
       "afterend",
@@ -191,7 +199,7 @@ group = async function (token) {
         g.contracts.map((k) =>
           row(
             k,
-            k.status === "offered"
+            k.status === "offered" && open
               ? k.offered_by === g.code
                 ? `<button data-id="${k.id}">Withdraw</button>`
                 : `<button data-id="${k.id}" data-yes="1">Accept</button> <button data-id="${k.id}">Reject</button>`
@@ -209,7 +217,8 @@ group = async function (token) {
     if (
       !g ||
       g.rnd !== start ||
-      before !== JSON.stringify([g.params, g.data])
+      before !== JSON.stringify([g.params, g.data]) ||
+      open !== must(await db.rpc("is_round_open", { p_token: token }))
     ) {
       clearInterval(timer);
       return route();
@@ -220,7 +229,7 @@ group = async function (token) {
     .querySelector("h2")
     .insertAdjacentHTML(
       "beforebegin",
-      `<p><b>${start > 13 ? "Game finished" : "Current period: " + PER[start]}</b></p>`,
+      `<p><b>${!open && start > 0 ? `Round ${start} is closed. Review your results while you wait${start > 13 ? "." : " for the next round to open."}` : start > 13 ? "Game finished" : `Round ${start + 1} is open: ${PER[start]}`}</b></p>`,
     );
   $("live").onclick = async (e) => {
     const id = e.target.dataset.id;
@@ -236,10 +245,6 @@ group = async function (token) {
     refresh();
   };
   paint();
-  sidebar([["mine", "My Group"], ["all", "All Groups"]], groupTab, (id) => {
-    groupTab = id;
-    for (const el of $("app").children) el.hidden = (el.id === "all") !== (id === "all");
-  });
   timer = setInterval(refresh, 5000);
 };
 const companyList = list;
@@ -264,14 +269,14 @@ list = async function (game) {
           .eq("game_id", id)
           .order("created_at"),
       );
-    const s = JSON.stringify([g.rnd, ks]);
+    const s = JSON.stringify([g.rnd, g.is_open, ks]);
     if (s === seen || $("pick")?.value !== id) return;
     seen = s;
     document
       .querySelectorAll("#list input")
       .forEach((el) => (el.disabled = g.rnd > 0 || ks.length > 0));
     $("round").innerHTML =
-      `<h2>${g.rnd > 13 ? "Game finished" : "Current period: " + PER[g.rnd]}</h2>${g.rnd > 13 ? "" : '<button id="close">Close period and score</button>'}<h3>All contracts</h3>` +
+      `<h2>${!g.is_open && g.rnd > 0 ? `Round ${g.rnd} closed` : `Round ${g.rnd + 1} open: ${PER[g.rnd]}`}</h2><p><button id="close" ${g.is_open && g.rnd < 14 ? "" : "disabled"}>Close current round</button> <button id="open" ${!g.is_open && g.rnd < 14 ? "" : "disabled"}>Open new round</button></p><h3>All contracts</h3>` +
       tbl(
         HEAD,
         ks.map((k) =>
@@ -290,10 +295,14 @@ list = async function (game) {
         t.disabled = true;
         try {
           must(await db.rpc("close_is_period", { p_game: id, p_round: g.rnd }));
-          say("Period closed.");
+          say("Round closed and scored.");
         } finally {
           t.disabled = false;
         }
+      } else if (t.id === "open") {
+        t.disabled = true;
+        must(await db.from("games").update({ is_open: true }).eq("id", id));
+        say("New round opened.");
       } else if (t.dataset.id) {
         const k = ks.find((x) => x.id === t.dataset.id);
         must(
@@ -340,15 +349,12 @@ master = async function () {
 // Sidebar, game name in the title and readable group names
 document.head.insertAdjacentHTML("beforeend", `<style>[hidden]{display:none!important}
 h1{flex-wrap:wrap}#gametag{background:#e6007a;color:#fff;padding:2px 14px;border-radius:6px}
-.tabs{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:6px;background:#1d2b28;padding:10px;border-radius:8px;margin-bottom:20px}
-.tabs button{background:#fff;font-size:17px;text-align:left}.tabs button[aria-pressed=true]{background:#ffd400}
-@media(min-width:900px){body.side{max-width:1260px;padding-left:250px}
-.tabs{position:fixed;top:24px;left:max(16px,calc((100vw - 1260px)/2 + 16px));width:214px;flex-direction:column}}
-.co{display:inline-block;font-weight:700;color:#fff;background:#0057ff;border-radius:4px;padding:0 6px}.co.r{background:#c4006a}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;background:#1d2b28;padding:10px;border-radius:8px;margin:0 0 24px}
+.tabs button,.switch button{background:#fff}.tabs button[aria-pressed=true],.switch button[aria-pressed=true]{background:#ffd400}
+.co{font-weight:700;color:#0057ff}.co.r{color:#c4006a}#round h3{margin:44px 0 16px}
 .key{display:inline-block;margin:0 14px 4px 0}.scroll svg{min-width:520px}</style>`);
 function sidebar(items, current, onPick) {
   $("tabs")?.remove();
-  document.body.classList.add("side");
   document.querySelector("h1").insertAdjacentHTML("afterend",
     `<nav id="tabs" class="tabs">${items.map(([id, t]) => `<button type="button" data-tab="${id}">${t}</button>`).join("")}</nav>`);
   const press = (id) => $("tabs").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tab === id));
@@ -451,7 +457,6 @@ const go = () => {
   clearInterval(timer);
   $("tabs")?.remove();
   setTitle();
-  document.body.classList.remove("side");
   baseRoute();
 };
 onhashchange = go;

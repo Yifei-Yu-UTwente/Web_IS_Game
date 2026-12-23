@@ -307,8 +307,8 @@
         String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
       // Classroom preset
       const BASE = {
-        producer: { demand: 40, coef: 0.75, cost: 40 },
-        receiver: { demand: 30, coef: 0.8, cost: 60, sA: 0.8, sB: 0.8 },
+        producer: { demand: 40, coef: 0.8, cost: 40 },
+        receiver: { demand: 30, coef: 0.9, cost: 60, sA: 0.6, sB: 0.6 },
       };
       const DIST = [
         [30, 50, 90, 40],
@@ -381,7 +381,7 @@
         );
         $("app").innerHTML =
           `<h2>Start a classroom game</h2><form id="setup" class="panel">
-<p>Each provider has 30 t of waste. Each receiver needs 24 t of input. At 80% recovery, one full shipment meets that demand. Try a nearby partner first, then compare a longer route.</p>
+<p>Defaults follow the information sheets: each provider has 32 t of waste, each receiver needs 27 t of input, and 1 t of waste replaces 0.6 t.</p>
 <label>Name<input id="name" required value="Class game" style="width:12em"></label>
 <label>Providers<input id="np" type="number" required min="1" max="50" value="4"></label>
 <label>Receivers<input id="nr" type="number" required min="1" max="50" value="4"></label>
