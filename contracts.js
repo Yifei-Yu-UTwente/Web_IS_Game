@@ -391,7 +391,7 @@ function decorate() {
 }
 new MutationObserver(decorate).observe($("app"), { childList: true, subtree: true });
 let tab = "list", groupTab = "mine", gameList = [];
-const TABS = [["new", "New game"], ["list", "Companies & links"], ["round", "Period & contracts"], ["scores", "Results"]];
+const TABS = [["new", "New game"], ["list", "Current game"], ["round", "Manage game"], ["scores", "Results"]];
 function showTab() {
   const form = $("setup");
   if (!form || !$("tabs")) return;
