@@ -6,95 +6,91 @@ const req = (d) => Math.ceil(d.demand * d.coef - 1e-9),
   pc = (x) => (x * 100).toFixed(1) + "%";
 const tbl = (head, rows) =>
   `<div class="scroll"><table><tr>${head.map((h) => "<th>" + h).join("")}</tr>${rows.join("") || "<tr><td>Nothing yet"}</table></div>`;
-const row = (k, action) =>
-  `<tr><td>${k.producer} → ${k.receiver}<td>${PER[k.first_rnd]}${k.last_rnd > k.first_rnd ? " to " + PER[k.last_rnd] : ""}<td>${k.qty}<td>${k.treat}% / ${k.trans}%<td>€${k.pay}<td>${k.status}${k.status === "offered" ? " by " + k.offered_by : ""}<td>${action}</tr>`;
-const HEAD = [
-  "Provider → receiver",
-  "Periods",
-  "t / period",
-  "Provider pays treatment / transport",
-  "Receiver pays provider (once)",
-  "Status",
-  "",
-];
+const fullName = (c) => c.replace(/^W([PR])(\d+)$/, (m, t, n) => `Waste ${t === "P" ? "Provider" : "Receiver"} ${n} (${m})`);
+const share = (p, me, k) => !me ? `Provider ${p}% · Receiver ${+(100 - p).toFixed(2)}%`
+  : me === k.producer ? `You ${p}% · Receiver ${+(100 - p).toFixed(2)}%` : `You ${+(100 - p).toFixed(2)}% · Provider ${p}%`;
+const payText = (k, me) => {
+  if (!+k.pay) return "None";
+  const from = k.pay > 0 ? k.receiver : k.producer, amount = "€" + Math.abs(k.pay);
+  if (!me) return `${k.pay > 0 ? "Receiver pays provider" : "Provider pays receiver"} ${amount}`;
+  return from === me ? `You pay ${amount}` : `${k.pay > 0 ? "Receiver" : "Provider"} pays you ${amount}`;
+};
+const row = (k, action, me) =>
+  `<tr><td>${k.producer} → ${k.receiver}<td>${PER[k.first_rnd]}${k.last_rnd > k.first_rnd ? " to " + PER[k.last_rnd] : ""}<td>${k.qty}<td>${share(k.treat, me, k)}<td>${share(k.trans, me, k)}<td>${payText(k, me)}<td>${k.status}${k.status === "offered" ? " by " + (k.offered_by === me ? "you" : k.offered_by) : ""}<td>${action}</tr>`;
+const HEAD = ["Provider → receiver", "Periods", "t / period", "Treatment paid by", "Transport paid by", "One-off payment", "Status", ""];
 const money = (x) => "€" + Number(x).toFixed(2);
-function board(history, index = history.length - 1) {
-  if (!history.length)
-    return "<p>Scores appear after the first period closes.</p>";
-  const h = history[index];
-  function plot(prefix, title, color) {
-    const codes = Object.keys(h)
-      .filter((c) => c.startsWith(prefix))
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    const valid = (c) =>
-      Number.isFinite(h[c]?.[0]) && Number.isFinite(h[c]?.[1]);
-    const pts = codes.filter(valid),
-      ys = pts.map((c) => h[c][1]);
-    const low = Math.floor(Math.min(0, ...ys) * 4) / 4,
-      high = Math.ceil(Math.max(1, ...ys) * 4) / 4;
-    const X = (x) => 80 + 300 * x,
-      Y = (y) => 224 - (196 * (y - low)) / (high - low);
-    const clusters = [];
-    for (const c of pts) {
-      const [x, y] = h[c],
-        cx = X(x),
-        cy = Y(y);
-      const same = clusters.find((a) => Math.hypot(cx - a.cx, cy - a.cy) < 16);
-      if (same) same.names.push(c);
-      else clusters.push({ cx, cy, names: [c] });
-    }
-    let grid = "";
-    for (let i = 0; i <= 4; i++) {
-      const x = X(i / 4),
-        y = Y(low + ((high - low) * i) / 4);
-      grid += `<path d="M${x} 28V224M80 ${y}H380" stroke="#d6ded9"/><text x="${x}" y="247" text-anchor="middle">${i * 25}%</text><text x="65" y="${y + 4}" text-anchor="end">${+(100 * (low + ((high - low) * i) / 4)).toFixed(1)}%</text>`;
-    }
-    const marks = clusters
-      .map(
-        ({ cx, cy, names }, i) =>
-          `<g><title>${names.join(", ")}</title><circle cx="${cx}" cy="${cy}" r="9" fill="${color}"/><text x="${cx}" y="${cy + 4}" fill="white" text-anchor="middle">${i + 1}</text></g>`,
-      )
-      .join("");
-    const score = (c) =>
-      valid(c) ? Math.round((h[c][0] + h[c][1]) * 5e9) : -Infinity;
-    codes.sort((a, b) => score(b) - score(a));
-    return (
-      `<section class="panel"><h3>${title}</h3><svg viewBox="0 0 406 280" width="100%" font-size="12" role="img" aria-label="${title}, environmental versus economic scores"><text x="8" y="13">Economic ↑</text>${grid}<path d="M80 28V224M80 ${Y(0)}H380" fill="none" stroke="#293c38" stroke-width="1.6"/>${marks}<text x="230" y="270" text-anchor="middle">Environmental →</text></svg>` +
-      tbl(
-        ["Rank", "Team", "Dot", "Env.", "Econ."],
-        codes.map((c) =>
-          valid(c)
-            ? `<tr><td>${codes.findIndex((a) => score(a) === score(c)) + 1}<td>${esc(c)}<td>${clusters.findIndex((a) => a.names.includes(c)) + 1}<td>${pc(h[c][0])}<td>${pc(h[c][1])}</tr>`
-            : `<tr><td>—<td>${esc(c)}<td colspan="3">Missing score</tr>`,
-        ),
-      ) +
-      "</section>"
-    );
+const COLORS = ["#0057ff", "#e6007a", "#00875a", "#e85d00", "#7b2ff7", "#008ea8", "#c4001a", "#8a6d00"];
+const order = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+function chart(history, codes, all, i, title) {
+  const n = history.length, end = PER.length;
+  const series = codes.map((c) => {
+    const past = history.map((h) => h[c]?.[i] || 0), now = past[n - 1];
+    // Projection: the latest period's performance repeats until the final period
+    let last = now * n - (n > 1 ? past[n - 2] * (n - 1) : 0);
+    last = Math.min(1, i ? last : Math.max(0, last));
+    const future = [];
+    for (let t = n + 1; t <= end; t++) future.push((now * n + last * (t - n)) / t);
+    return { c, past, future, color: COLORS[all.indexOf(c) % 8] };
+  });
+  const vals = series.flatMap((a) => a.past.concat(a.future));
+  const lo = Math.floor(Math.min(0, ...vals) * 4) / 4, hi = Math.ceil(Math.max(1, ...vals) * 4) / 4;
+  const X = (t) => 60 + ((t - 1) * 580) / (end - 1), Y = (v) => 260 - ((v - lo) * 240) / (hi - lo);
+  let svg = `<svg viewBox="0 0 660 310" width="100%" font-size="12" role="img" aria-label="${title} score per period">`;
+  for (let k = 0; k <= 4; k++) {
+    const v = lo + ((hi - lo) * k) / 4;
+    svg += `<path d="M60 ${Y(v)}H640" stroke="#d6ded9"/><text x="52" y="${Y(v) + 4}" text-anchor="end">${Math.round(v * 100)}%</text>`;
   }
-  return `<h2>Performance by role</h2><label>Through period<select id="period">${history.map((_, i) => `<option value="${i}" ${i === index ? "selected" : ""}>${i + 1} · ${PER[i]}</option>`).join("")}</select></label>
- <p>Right means more waste diverted or input replaced. Up means more money saved. Ranks use the equal-weight average of both cumulative scores within each role. Nearby points share a dot.</p>
- <div class="plots">${plot("WP", "Providers", "#366358")}${plot("WR", "Receivers", "#865439")}</div>`;
+  for (let t = 1; t <= end; t++) svg += `<text x="${X(t)}" y="278" text-anchor="middle">${t}</text>`;
+  svg += `<path d="M60 20V260H640" fill="none" stroke="#293c38" stroke-width="2"/><text x="350" y="300" text-anchor="middle">Period</text>`;
+  for (const { c, past, future, color } of series) {
+    const pts = past.map((v, k) => X(k + 1) + "," + Y(v));
+    svg += `<polyline fill="none" stroke="${color}" stroke-width="3" points="${pts.join(" ")}"/>`;
+    if (future.length) svg += `<polyline fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="6 6" points="${[pts[n - 1], ...future.map((v, k) => X(n + 1 + k) + "," + Y(v))].join(" ")}"/>`;
+    past.forEach((v, k) => {
+      const tip = `<title>${fullName(c)}, period ${k + 1}: ${pc(v)}</title>`;
+      svg += c.startsWith("WP")
+        ? `<circle cx="${X(k + 1)}" cy="${Y(v)}" r="5" fill="${color}">${tip}</circle>`
+        : `<rect x="${X(k + 1) - 5}" y="${Y(v) - 5}" width="10" height="10" fill="${color}">${tip}</rect>`;
+    });
+  }
+  const key = series.map((a) => `<span class="key" style="color:${a.color}"><b>${a.c.startsWith("WP") ? "●" : "■"} ${fullName(a.c)}</b> ${pc(a.past[n - 1])}</span>`).join(" ");
+  return `<section class="panel"><h3>${title} score</h3><p>${key}</p><div class="scroll">${svg}</svg></div></section>`;
 }
-function results(g, index = g.history.length - 1) {
-  const entry = g.history[index]?.[g.code],
-    a = entry?.[3];
-  return (
-    board(g.history, index) +
-    (a
-      ? `<details class="panel" open><summary>${g.code} · Check your work for ${PER[index]}</summary>
+function board(history, only) {
+  if (!history.length) return `<section class="panel">Scores appear after the first period closes.</section>`;
+  const all = Object.keys(history.at(-1)).sort(order), codes = only ? [only] : all;
+  return `<p>Solid lines show closed periods. Dashed lines project the score if the latest period's performance repeats until period ${PER.length}.</p>` +
+    ["Environmental", "Economic"].map((t, i) => chart(history, codes, all, i, t)).join("");
+}
+function ranking(history) {
+  if (!history.length) return "";
+  const h = history.at(-1), score = (c) => h[c][0] + h[c][1];
+  return [["WP", "Waste Providers"], ["WR", "Waste Receivers"]].map(([p, title]) =>
+    `<h3>${title}: ranking</h3>` + tbl(["Rank", "Group", "Environmental", "Economic"],
+      Object.keys(h).filter((c) => c.startsWith(p)).sort((a, b) => score(b) - score(a))
+        .map((c, k) => `<tr><td>${k + 1}<td>${c}<td>${pc(h[c][0])}<td>${pc(h[c][1])}</tr>`))).join("");
+}
+function work(g, index) {
+  const entry = g.history[index]?.[g.code], a = entry?.[3];
+  if (!a) return "";
+  return `<details class="panel"><summary>Check your work</summary>
+ <label>Period<select id="period">${g.history.map((_, i) => `<option value="${i}" ${i === index ? "selected" : ""}>${i + 1} · ${PER[i]}</option>`).join("")}</select></label>
  <p>${esc(entry[2])} · Environmental ${pc(a.used / req(g.data))} · Economic ${pc(1 - a.actual / a.base)} this period</p>
  <p>Usual cost ${money(a.base)}. Remaining purchases or disposal ${money(a.remaining)} + treatment ${money(a.treatment)} + transport ${money(a.freight)} + fees ${money(a.fees)} + net payment (${money(a.transfer)}) = ${money(a.actual)}.</p>
- <b>Savings ${money(a.base - a.actual)}</b> · Rounded for display only.</details>`
-      : "")
-  );
+ <b>Savings ${money(a.base - a.actual)}</b></details>`;
 }
 function showResults(g) {
-  const div = $("scores");
-  const render = (i) => {
-    div.innerHTML = results(g, i);
+  if (!g.code) {
+    $("scores").innerHTML = `<h2>Results: all groups</h2>` + board(g.history) + ranking(g.history);
+    return;
+  }
+  $("all").innerHTML = `<h2>All Groups</h2>` + board(g.history) + ranking(g.history);
+  const render = (i, open) => {
+    $("scores").innerHTML = `<h2>My scores</h2>` + board(g.history, g.code) + work(g, i);
+    if (open) $("scores").querySelector("details").open = true;
   };
-  render();
-  div.onchange = (e) => render(+e.target.value);
+  render(g.history.length - 1);
+  $("scores").onchange = (e) => render(+e.target.value, true);
 }
 let timer;
 const infoPage = group;
@@ -102,6 +98,7 @@ group = async function (token) {
   $("app").replaceChildren();
   let g = await infoPage(token);
   if (!g) return;
+  setTitle(g.game);
   const start = g.rnd,
     prod = g.role === "producer",
     opts = PER.map((p, i) =>
@@ -111,7 +108,7 @@ group = async function (token) {
     `<label>${t} <input id="${id}" type="number" required step=".01" min="0" value="${v}"></label> `;
   $("app").insertAdjacentHTML(
     "beforeend",
-    `<section id="offer"><h2>Make an offer</h2><p><label>Partner <select id="to">${(g.partners || []).map((o) => `<option>${o.code}</option>`).join("")}</select></label> <label>From <select id="f">${opts}</select></label> <label>Until <select id="l">${opts}</select></label></p><p>${num("Tonnes per period", "q", 10)}${num("Provider pays treatment %", "g", 50)}${num("Provider pays transport %", "a", 50)}${num("Receiver pays provider € (once)", "pay", 0)}</p><div id="guide" class="panel"></div><button id="send">Send offer</button></section><div id="live"></div><div id="scores"></div>`,
+    `<section id="offer"><h2>Make an offer</h2><p><label>Partner <select id="to">${(g.partners || []).map((o) => `<option>${o.code}</option>`).join("")}</select></label> <label>From <select id="f">${opts}</select></label> <label>Until <select id="l">${opts}</select></label></p><p>${num("Tonnes per period", "q", 10)}${num("You pay treatment %", "g", 50)}${num("You pay transport %", "a", 50)}<label>One-off payment <select id="dir"><option value="me">You pay the ${prod ? "receiver" : "provider"}</option><option value="them">The ${prod ? "receiver" : "provider"} pays you</option></select></label> ${num("Amount € (once)", "pay", 0)}</p><div id="guide" class="panel"></div><button id="send">Send offer</button></section><div id="live"></div><div id="scores"></div><div id="all" hidden></div>`,
   );
   const guide = () => {
     const partner = $("to").value,
@@ -124,8 +121,8 @@ group = async function (token) {
     $("guide").innerHTML = `<h3>Try one period on paper</h3>
    <b>${km} km · ${req(d)} t per period · ${money(d.cost)}/t ${prod ? "disposal" : "purchase"}</b>
    <ol><li>${prod ? "Waste diverted = tonnes sent." : "Input replaced = tonnes received × " + factor + "."} Multiply by ${money(d.cost)} for avoided cost.</li>
-   <li>Subtract your shares of treatment (tonnes × €${p.urc}) and freight (tonnes × ${km} × €${p.utc}). ${prod ? "Use the percentages you enter." : "Your shares are 100% minus the provider shares."}</li>
-   <li>In the first period of each deal only, subtract €${p.cc} and ${prod ? "add" : "subtract"} the agreed payment.</li></ol>
+   <li>Subtract your shares of treatment (tonnes × €${p.urc}) and freight (tonnes × ${km} × €${p.utc}). Use the percentages you enter as your share; your partner pays the rest.</li>
+   <li>In the first period of each deal only, subtract €${p.cc} and subtract a payment you make, or add a payment you receive.</li></ol>
    <p>Include other active deals. Divide total tonnes ${prod ? "diverted" : "replaced"} by ${req(d)} for your environmental score. Divide savings by the usual cost (${req(d)} × €${d.cost}) for your economic score. Multiply each by 100 for %.</p>
    <small>Use the tonnes shipped for both shared costs. Can both sides save money? Compare your notes after the game master closes the period.</small>`;
   };
@@ -169,9 +166,9 @@ group = async function (token) {
             p_first: +$("f").value,
             p_last: +$("l").value,
             p_qty: +$("q").value,
-            p_treat: +$("g").value,
-            p_trans: +$("a").value,
-            p_pay: +$("pay").value,
+            p_treat: asProvider("g"),
+            p_trans: asProvider("a"),
+            p_pay: +$("pay").value * (($("dir").value === "me") === prod ? -1 : 1),
           }),
         );
         say("Offer sent.");
@@ -181,6 +178,7 @@ group = async function (token) {
       }
     };
   }
+  const asProvider = (id) => prod ? +$(id).value : +(100 - $(id).value).toFixed(2);
   let seen = "";
   const paint = () => {
     const s = JSON.stringify([g.contracts, g.history]);
@@ -198,6 +196,7 @@ group = async function (token) {
                 ? `<button data-id="${k.id}">Withdraw</button>`
                 : `<button data-id="${k.id}" data-yes="1">Accept</button> <button data-id="${k.id}">Reject</button>`
               : "",
+            g.code,
           ),
         ),
       );
@@ -237,6 +236,10 @@ group = async function (token) {
     refresh();
   };
   paint();
+  sidebar([["mine", "My Group"], ["all", "All Groups"]], groupTab, (id) => {
+    groupTab = id;
+    for (const el of $("app").children) el.hidden = (el.id === "all") !== (id === "all");
+  });
   timer = setInterval(refresh, 5000);
 };
 const companyList = list;
@@ -334,18 +337,60 @@ master = async function () {
     say("Game deleted.");
   };
 };
-// Game master view: tabs, parallel games and a warning before adding one
+// Sidebar, game name in the title and readable group names
 document.head.insertAdjacentHTML("beforeend", `<style>[hidden]{display:none!important}
-.tabs{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:4px;background:#f6f3ea;padding:8px 0}
-.tabs button{background:#fff}.tabs button[aria-pressed=true]{background:var(--k);color:#fff}</style>`);
-let tab = "list", gameList = [];
+h1{flex-wrap:wrap}#gametag{background:#e6007a;color:#fff;padding:2px 14px;border-radius:6px}
+.tabs{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:6px;background:#1d2b28;padding:10px;border-radius:8px;margin-bottom:20px}
+.tabs button{background:#fff;font-size:17px;text-align:left}.tabs button[aria-pressed=true]{background:#ffd400}
+@media(min-width:900px){body.side{max-width:1260px;padding-left:250px}
+.tabs{position:fixed;top:24px;left:max(16px,calc((100vw - 1260px)/2 + 16px));width:214px;flex-direction:column}}
+.co{display:inline-block;font-weight:700;color:#fff;background:#0057ff;border-radius:4px;padding:0 6px}.co.r{background:#c4006a}
+.key{display:inline-block;margin:0 14px 4px 0}.scroll svg{min-width:520px}</style>`);
+function sidebar(items, current, onPick) {
+  $("tabs")?.remove();
+  document.body.classList.add("side");
+  document.querySelector("h1").insertAdjacentHTML("afterend",
+    `<nav id="tabs" class="tabs">${items.map(([id, t]) => `<button type="button" data-tab="${id}">${t}</button>`).join("")}</nav>`);
+  const press = (id) => $("tabs").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tab === id));
+  $("tabs").onclick = (e) => {
+    const id = e.target.dataset.tab;
+    if (!id) return;
+    press(id);
+    onPick(id);
+  };
+  press(current);
+  onPick(current);
+}
+function setTitle(name) {
+  $("gametag")?.remove();
+  if (name) document.querySelector("h1").insertAdjacentHTML("beforeend", `<span id="gametag">${esc(name)}</span>`);
+}
+function decorate() {
+  const walker = document.createTreeWalker($("app"), 4), nodes = [];
+  while (walker.nextNode()) if (/\bW[PR]\d+\b/.test(walker.currentNode.data) && !walker.currentNode.parentElement.closest(".co,.key,svg")) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const parent = node.parentElement;
+    if (parent.tagName === "OPTION") {
+      if (!parent.dataset.named) {
+        parent.value = parent.value;
+        parent.dataset.named = 1;
+        parent.text = parent.text.replace(/\bW[PR]\d+\b/, fullName);
+      }
+      continue;
+    }
+    const span = document.createElement("span");
+    span.innerHTML = esc(node.data).replace(/\bW[PR]\d+\b/g, (c) => `<span class="co ${c[1] === "R" ? "r" : ""}">${fullName(c)}</span>`);
+    node.replaceWith(...span.childNodes);
+  }
+}
+new MutationObserver(decorate).observe($("app"), { childList: true, subtree: true });
+let tab = "list", groupTab = "mine", gameList = [];
 const TABS = [["new", "New game"], ["list", "Companies & links"], ["round", "Period & contracts"], ["scores", "Results"]];
 function showTab() {
-  const form = $("setup"), nav = $("tabs");
-  if (!form || !nav) return;
+  const form = $("setup");
+  if (!form || !$("tabs")) return;
   form.previousElementSibling.hidden = form.hidden = tab !== "new";
   for (const id of ["list", "round", "scores"]) if ($(id)) $(id).hidden = tab !== id;
-  nav.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tab === tab));
 }
 const roundList = list;
 list = async function (game) {
@@ -360,7 +405,7 @@ master = async function () {
   const form = $("setup");
   if (!form) return;
   gameList = must(await db.from("games").select("id,name,rnd,created_at").order("created_at", { ascending: false }));
-  if (!form.isConnected || $("tabs")) return;
+  if (!form.isConnected) return;
   const pick = $("pick");
   if (pick) {
     for (const o of pick.options) {
@@ -371,14 +416,13 @@ master = async function () {
     $("app").prepend(pick.previousElementSibling, pick, $("del"));
   } else tab = "new";
   $("name").value = "Class game " + (gameList.length + 1);
-  form.previousElementSibling.insertAdjacentHTML("beforebegin",
-    `<nav id="tabs" class="tabs">${TABS.filter(([id]) => pick || id === "new").map(([id, t]) => `<button type="button" data-tab="${id}">${t}</button>`).join("")}</nav>`);
-  $("tabs").onclick = (e) => {
-    if (!e.target.dataset.tab) return;
-    tab = e.target.dataset.tab;
+  sidebar(TABS.filter(([id]) => pick || id === "new"), tab, (id) => {
+    tab = id;
     showTab();
-  };
-  showTab();
+  });
+  const title = () => setTitle(gameList.find((x) => x.id === pick?.value)?.name);
+  pick?.addEventListener("change", title);
+  title();
 };
 const baseCreate = create;
 create = async function () {
@@ -405,6 +449,9 @@ window.addEventListener("unhandledrejection", (e) =>
 const baseRoute = route;
 const go = () => {
   clearInterval(timer);
+  $("tabs")?.remove();
+  setTitle();
+  document.body.classList.remove("side");
   baseRoute();
 };
 onhashchange = go;
