@@ -396,13 +396,30 @@ function showTab() {
   const form = $("setup");
   if (!form || !$("tabs")) return;
   form.previousElementSibling.hidden = form.hidden = tab !== "new";
+  if ($("del")) $("del").hidden = tab !== "list";
   for (const id of ["list", "round", "scores"]) if ($(id)) $(id).hidden = tab !== id;
+}
+document.head.insertAdjacentHTML("beforeend", `<style>#list>*{margin:0 0 24px}
+#list details.panel>summary{font-size:18px;font-weight:700}#list details.panel[open]>summary{margin-bottom:12px}</style>`);
+// Route distances, providers and receivers: same kind of block, open by default
+function foldBlocks() {
+  $("list")?.querySelectorAll(":scope > h3").forEach((h) => {
+    const box = document.createElement("details"), title = document.createElement("summary");
+    title.textContent = h.textContent;
+    box.append(title, h.nextElementSibling);
+    h.replaceWith(box);
+  });
+  $("list")?.querySelectorAll(":scope > details").forEach((d) => {
+    d.className = "panel";
+    d.open = true;
+  });
 }
 const roundList = list;
 list = async function (game) {
   const done = roundList(game);
   showTab();
   await done;
+  foldBlocks();
   showTab();
 };
 const deleteMaster = master;
