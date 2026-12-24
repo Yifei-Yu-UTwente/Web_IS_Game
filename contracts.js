@@ -361,7 +361,8 @@ h1{flex-wrap:wrap}#gametag{background:#e6007a;color:#fff;padding:2px 14px;border
 .tabs{display:flex;flex-wrap:wrap;gap:8px;background:#1d2b28;padding:10px;border-radius:8px;margin:0 0 24px}
 .tabs button,.switch button{background:#fff}.tabs button[aria-pressed=true],.switch button[aria-pressed=true]{background:#ffd400}
 .co{font-weight:700;color:#0057ff}.co.r{color:#c4006a}#round h3{margin:44px 0 16px}
-.key{display:inline-block;margin:0 14px 4px 0}.scroll svg{min-width:520px}</style>`);
+.key{display:inline-block;margin:0 14px 4px 0}.scroll svg{min-width:520px}
+.settings-heading{margin-top:32px}</style>`);
 
 function sidebar(items, current, onPick) {
   $("tabs")?.remove();
