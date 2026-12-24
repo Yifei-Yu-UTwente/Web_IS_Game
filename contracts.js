@@ -61,7 +61,7 @@ function chart(history, codes, all, i, title) {
 function board(history, only) {
   if (!history.length) return `<section class="panel">Scores appear after the first period closes.</section>`;
   const all = Object.keys(history.at(-1)).sort(order), codes = only ? [only] : all;
-  return `<p>Solid lines show closed periods. Dashed lines project the score if the latest period's performance repeats until period ${PER.length}.</p>` +
+  return `<p>Solid lines show cumulative scores. Dashed lines assume the latest period’s performance continues.</p>` +
     ["Environmental", "Economic"].map((t, i) => chart(history, codes, all, i, t)).join("");
 }
 
@@ -77,11 +77,14 @@ function ranking(history) {
 function work(g, index) {
   const entry = g.history[index]?.[g.code], a = entry?.[3];
   if (!a) return "";
+  const payment = a.transfer < 0 ? " − payment received " + money(-a.transfer)
+    : a.transfer > 0 ? " + payment made " + money(a.transfer) : "";
+  const savings = a.base - a.actual;
   return `<details class="panel"><summary>Check your work</summary>
  <label>Period<select id="period">${g.history.map((_, i) => `<option value="${i}" ${i === index ? "selected" : ""}>${i + 1} · ${PER[i]}</option>`).join("")}</select></label>
- <p>${esc(entry[2])} · Environmental ${pc(a.used / req(g.data))} · Economic ${pc(1 - a.actual / a.base)} this period</p>
- <p>Usual cost ${money(a.base)}. Remaining purchases or disposal ${money(a.remaining)} + treatment ${money(a.treatment)} + transport ${money(a.freight)} + fees ${money(a.fees)} + net payment (${money(a.transfer)}) = ${money(a.actual)}.</p>
- <b>Savings ${money(a.base - a.actual)}</b></details>`;
+ <p>Period ${index + 1} only · ${esc(entry[2])} · Environmental ${pc(a.used / req(g.data))} · Economic ${pc(1 - a.actual / a.base)}</p>
+ <p>${g.role === "producer" ? "Disposal" : "Purchases"} ${money(a.remaining)} + treatment ${money(a.treatment)} + transport ${money(a.freight)} + fees ${money(a.fees)}${payment} = ${money(a.actual)}.</p>
+ <b>Usual cost ${money(a.base)} · ${savings < 0 ? "Extra cost" : "Savings"} ${money(Math.abs(savings))}</b></details>`;
 }
 
 function showResults(g) {
@@ -129,12 +132,10 @@ group = async function (token) {
   const partnersTable = partnersTitle.nextElementSibling;
   h2.innerHTML = `<span class="co ${g.role === "receiver" ? "r" : ""}">${fullName(g.code)}</span>`;
 
-  const statusText =
-    !open && start > 0
-      ? `Round ${start} is closed — review results while you wait${start > 13 ? "." : " for the next round to open."}`
-      : start > 13
-        ? "Game finished"
-        : `Round ${start + 1} is open · ${PER[start]}`;
+  const statusText = start >= PER.length ? "Game finished"
+    : open ? `Round ${start + 1} is open · ${PER[start]}`
+    : start === 0 ? "Waiting for round 1 to open"
+    : `Round ${start} is closed · Review your results while you wait`;
 
   $("app").insertAdjacentHTML(
     "afterbegin",
@@ -184,19 +185,22 @@ group = async function (token) {
   if (!canOffer) {
     $("g-offer").innerHTML = `<section class="panel"><p><b>No active offer window.</b> ${start > 13 ? "The game has finished." : "Wait for the game master to open the next round."}</p></section>`;
   } else {
+    const distance = (code) => prod ? g.params.dist[code][g.code] : g.params.dist[g.code][code];
     $("g-offer").innerHTML =
       `<section id="offer" class="panel">
         <div class="offer-head">
           <h2>Make an offer</h2>
-          <p class="muted">Select a partner, period range, volume, and cost split.</p>
+          <p class="muted">Enter your share of each cost. Your partner pays the rest.</p>
         </div>
         <div class="form-grid">
-          <label>Partner <select id="to">${(g.partners || []).map((o) => `<option>${o.code}</option>`).join("")}</select></label>
+          <label>Partner <select id="to">${(g.partners || []).map((o) =>
+            `<option value="${esc(o.code)}">${esc(o.code)} · ${distance(o.code)} km${prod ? "" : " · Type " + esc(o.waste)}</option>`
+          ).join("")}</select></label>
           <label>From <select id="f">${opts}</select></label>
           <label>Until <select id="l">${opts}</select></label>
-          ${num("Tonnes per period", "q", 10)}
-          ${num("You pay treatment %", "g", 50)}
-          ${num("You pay transport %", "a", 50)}
+          ${num("Waste per period (t)", "q", 10)}
+          ${num("Your treatment share (%)", "g", 50)}
+          ${num("Your transport share (%)", "a", 50)}
           <label>One-off payment <select id="dir"><option value="me">You pay the ${prod ? "receiver" : "provider"}</option><option value="them">The ${prod ? "receiver" : "provider"} pays you</option></select></label>
           ${num("Amount € (once)", "pay", 0)}
         </div>
@@ -223,23 +227,24 @@ group = async function (token) {
       const partner = $("to").value,
         p = g.params,
         d = g.data;
-      const km = prod ? p.dist[partner][g.code] : p.dist[g.code][partner];
+      const km = distance(partner);
       const factor = prod
         ? 1
         : d["s" + g.partners.find((o) => o.code === partner).waste];
       $("guide").innerHTML = `
         <p><b>${km} km · ${req(d)} t per period · ${money(d.cost)}/t ${prod ? "disposal" : "purchase"}</b></p>
         <ol><li>${prod ? "Waste diverted = tonnes sent." : "Input replaced = tonnes received × " + factor + "."} Multiply by ${money(d.cost)} for avoided cost.</li>
-        <li>Subtract your shares of treatment (tonnes × €${p.urc}) and freight (tonnes × ${km} × €${p.utc}). Use the percentages you enter as your share; your partner pays the rest.</li>
+        <li>Subtract your shares of treatment (tonnes shipped × €${p.urc}) and transport (tonnes shipped × ${km} × €${p.utc}).</li>
         <li>In the first period of each deal only, subtract €${p.cc} and subtract a payment you make, or add a payment you receive.</li></ol>
         <p>Include other active deals. Divide total tonnes ${prod ? "diverted" : "replaced"} by ${req(d)} for your environmental score. Divide savings by the usual cost (${req(d)} × €${d.cost}) for your economic score. Multiply each by 100 for %.</p>
-        <small>Use the tonnes shipped for both shared costs. Can both sides save money? Compare your notes after the game master closes the period.</small>`;
+        <small>Ask your partner what cost split would let both teams save money.</small>`;
     };
 
     $("to").onchange = guide;
     guide();
     $("f").onchange = () => {
       if (+$("l").value < +$("f").value) $("l").value = $("f").value;
+      for (const option of $("l").options) option.disabled = +option.value < +$("f").value;
     };
     $("q").min = ".01";
     $("g").max = $("a").max = "100";
@@ -464,8 +469,7 @@ h1{flex-wrap:wrap}#gametag{background:#e6007a;color:#fff;padding:2px 14px;border
 .offer-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0 14px}
 button.ghost{background:#fff}
 .guide-box{margin:16px 0 0;padding:12px 14px;background:#f6f3ea;border:2px solid var(--k);border-radius:8px}
-.guide-box summary{font-size:15px}
-.settings-heading{margin:48px 0 16px !important}</style>`);
+.guide-box summary{font-size:15px}</style>`);
 
 function sidebar(items, current, onPick) {
   $("tabs")?.remove();
@@ -499,6 +503,7 @@ function showTab() {
 }
 
 document.head.insertAdjacentHTML("beforeend", `<style>#list>*{margin:0 0 24px}
+#list>.settings-heading{margin:32px 0 16px}
 #list>.settings-heading h2{margin:0 0 8px}
 #list>.settings-heading p{margin:0}
 #list details.panel>summary{font-size:18px;font-weight:700}#list details.panel[open]>summary{margin-bottom:12px}</style>`);
