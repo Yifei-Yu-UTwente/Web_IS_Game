@@ -372,6 +372,11 @@ list = async function (game) {
     const s = JSON.stringify([g.rnd, g.is_open, ks]);
     if (s === seen || $("pick")?.value !== id) return;
     seen = s;
+    const item = gameList.find(item => item.id === id);
+    if (item && $("gameRows") && item.rnd !== g.rnd) {
+      item.rnd = g.rnd;
+      $("gameRows").querySelector("input:checked").closest("tr").cells[1].textContent = progressLabel(g);
+    }
     document
       .querySelectorAll("#list input, #list select")
       .forEach((el) => (el.disabled = g.rnd > 0 || ks.length > 0));
@@ -417,7 +422,7 @@ list = async function (game) {
     };
   };
   await paint();
-  timer = setInterval(paint, 5000);
+  if ($("pick")?.value === id) timer = setInterval(paint, 5000);
 };
 
 const baseMaster = master;
@@ -428,19 +433,20 @@ master = async function () {
   if (!p) return;
   p.insertAdjacentHTML(
     "afterend",
-    ' <button id="del" class="danger">Delete this game</button>',
+    ' <button id="del" type="button" class="danger" hidden>Delete this game</button>',
   );
   $("del").onclick = async () => {
+    if (tab !== "new" || !$("del") || $("del").hidden) return;
     const dialog = $("deleteDialog");
     const id = p.value;
     $("deleteText").textContent =
-      `Deleting "${p.selectedOptions[0].text}" removes all its contracts, scores and group links. This cannot be undone.`;
+      `Deleting "${p.selectedOptions[0].text}" (created ${createdLabel(gameList.find(game => game.id === id))}) removes all its contracts, scores and group links. This cannot be undone.`;
     dialog.returnValue = "cancel";
     const approved = new Promise(resolve => {
       dialog.addEventListener("close", () => resolve(dialog.returnValue === "delete"), {once:true});
     });
     dialog.showModal();
-    if (!(await approved) || !p.isConnected || p.value !== id) return;
+    if (!(await approved) || tab !== "new" || !p.isConnected || p.value !== id) return;
     clearInterval(timer);
     must(await db.from("games").delete().eq("id", id));
     await master();
@@ -492,17 +498,34 @@ function setTitle(name) {
 }
 
 let tab = "list", groupTab = "mine", gameList = [];
-const TABS = [["new", "New game"], ["list", "Setup game"], ["round", "Manage game"], ["scores", "Results"]];
+const TABS = [["new", "Create game"], ["list", "Setup game"], ["round", "Manage game"], ["scores", "Results"]];
 
 function showTab() {
   const form = $("setup");
   if (!form || !$("tabs")) return;
   form.previousElementSibling.hidden = form.hidden = tab !== "new";
-  if ($("del")) $("del").hidden = tab !== "list";
+  if ($("del")) $("del").hidden = tab !== "new";
   for (const id of ["list", "round", "scores"]) if ($(id)) $(id).hidden = tab !== id;
 }
 
-document.head.insertAdjacentHTML("beforeend", `<style>#list>*{margin:0 0 24px}
+document.head.insertAdjacentHTML("beforeend", `<style>
+#pick{display:none}
+.game-collection{max-height:285px}
+.game-collection th{position:sticky;top:0;z-index:1}
+.game-collection tbody tr,.game-collection label{cursor:pointer}
+.game-collection tbody tr:hover{background:#f6f3ea}
+.game-collection tbody tr:has(:checked){background:#c5d9ca}
+.game-collection label{display:flex;flex-direction:row;align-items:center;gap:10px;margin:0;overflow-wrap:anywhere;font:inherit;font-weight:700}
+.game-collection input{width:17px;height:17px;flex:none;margin:0;padding:0;accent-color:var(--k);box-shadow:none}
+.game-collection td:first-child{width:48%}
+#del{margin:8px 0 0}
+@media(max-width:600px){
+  .game-collection td,.game-collection th{padding:7px 5px;font-size:13px}
+  .game-collection th{font-size:10px}
+  .game-collection td:first-child{width:40%}
+  .game-collection label{gap:5px}
+}
+#list>*{margin:0 0 24px}
 #list>.settings-heading{margin:32px 0 16px}
 #list>.settings-heading h2{margin:0 0 8px}
 #list>.settings-heading p{margin:0}
@@ -563,6 +586,7 @@ async function setupBlocks(game) {
   });
 
   const companies = must(await db.from("companies").select("id,data").eq("game_id", game.id));
+  if ($("pick")?.value !== game.id || !heading.isConnected) return;
   box.querySelectorAll(":scope > h3").forEach((h) => {
     const provider = h.textContent === "Providers", table = h.nextElementSibling;
     h.textContent = provider ? "Waste Providers (WP)" : "Waste Receivers (WR)";
@@ -592,27 +616,63 @@ list = async function (game) {
   const done = roundList(game);
   showTab();
   await done;
+  if ($("pick")?.value !== game.id) return;
   await setupBlocks(game);
+  if ($("pick")?.value !== game.id) return;
   foldBlocks();
   showTab();
 };
+
+// Keep the original selection control as the data binding for index.html.
+const progressLabel = game => game.rnd >= PER.length ? "Finished" : "Period " + (game.rnd + 1);
+const createdLabel = game => new Date(game.created_at).toLocaleString("en-GB", {
+  dateStyle: "medium", timeStyle: "short"
+});
+
+function gameSelection(pick) {
+  const title = pick.previousElementSibling;
+  title.textContent = "Game selection";
+  title.id = "gameHeading";
+  pick.hidden = true;
+  const collection = document.createElement("div");
+  collection.className = "scroll game-collection";
+  collection.innerHTML = `<table aria-labelledby="gameHeading">
+    <thead><tr><th scope="col">Game</th><th scope="col">Progress</th><th scope="col">Created</th></tr></thead>
+    <tbody id="gameRows">${gameList.map(game => `<tr>
+      <td><label><input type="radio" name="gameChoice" value="${esc(game.id)}"
+        ${game.id === pick.value ? "checked" : ""}>${esc(game.name)}</label></td>
+      <td>${progressLabel(game)}</td><td>${createdLabel(game)}</td>
+    </tr>`).join("")}</tbody></table>`;
+  $("app").prepend(title, pick, collection, $("del"));
+  collection.onclick = event => {
+    if (event.target.closest("label")) return;
+    event.target.closest("tbody tr")?.querySelector("input").click();
+  };
+  collection.onchange = event => {
+    pick.value = event.target.value;
+    clearInterval(timer);
+    $("list").replaceChildren();
+    $("round")?.remove();
+    $("scores")?.remove();
+    pick.dispatchEvent(new Event("change"));
+  };
+}
 
 const deleteMaster = master;
 master = async function () {
   await deleteMaster();
   const form = $("setup");
   if (!form) return;
+  form.previousElementSibling.textContent = "Create game";
   gameList = must(await db.from("games").select("id,name,rnd,created_at").order("created_at", { ascending: false }));
   if (!form.isConnected) return;
   const pick = $("pick");
   if (pick) {
-    for (const o of pick.options) {
-      const g = gameList.find((x) => x.id === o.value);
-      if (g) o.text = `${g.name} · ${g.rnd > 13 ? "finished" : "period " + (g.rnd + 1)} · created ${new Date(g.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`;
-    }
-    pick.previousElementSibling.textContent = "Select your games";
-    $("app").prepend(pick.previousElementSibling, pick, $("del"));
-  } else tab = "new";
+    gameSelection(pick);
+  } else {
+    tab = "new";
+    $("app").insertAdjacentHTML("afterbegin", "<h2>Game selection</h2><p>No games yet.</p>");
+  }
   $("name").value = "Class game " + (gameList.length + 1);
   sidebar(TABS.filter(([id]) => pick || id === "new"), tab, (id) => {
     tab = id;
@@ -630,7 +690,7 @@ create = async function () {
     document.body.insertAdjacentHTML("beforeend",
       `<dialog class="panel" style="margin:auto;max-width:min(440px,90vw)"><h3>Create another game?</h3>
       <p>${running.length === 1 ? "One game is" : running.length + " games are"} already running: ${running.map((g) => esc(g.name)).join(", ")}. Existing games, scores and links stay as they are.</p>
-      <form method="dialog"><button value="no" autofocus>Cancel</button> <button value="yes">Create new game</button></form></dialog>`);
+      <form method="dialog"><button value="no" autofocus>Cancel</button> <button value="yes">Create game</button></form></dialog>`);
     const d = document.body.lastElementChild;
     const ok = await new Promise((resolve) => {
       d.addEventListener("close", () => resolve(d.returnValue === "yes"), { once: true });
