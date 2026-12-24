@@ -1,6 +1,3 @@
-
-    
-  
 const PER = ["Mon 08–16", "Mon 16–24"];
 ["Tue", "Wed", "Thu", "Fri"].forEach((d) =>
   ["00–08", "08–16", "16–24"].forEach((h) => PER.push(d + " " + h)),
