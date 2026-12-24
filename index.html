@@ -366,26 +366,6 @@ const SUPABASE_KEY = 'sb_publishable_6y8bi0-c_kxQdn6h672aSA_COnjT5DL';
           return say(
             "This link is not valid. Ask your game master for a new one.",
           );
-        const d = g.data,
-          p = g.params,
-          prod = g.role === "producer";
-        const cards = [
-          ...Object.keys(LABEL)
-            .filter((k) => k in d)
-            .map((k) => [LABEL[k], d[k]]),
-          [
-            prod
-              ? "Waste produced per period (t)"
-              : "Input required per period (t)",
-            Math.ceil(d.demand * d.coef - 1e-9),
-          ],
-          ["Transport (€ per t·km)", p.utc],
-          ["Treatment (€ per t)", p.urc],
-          ["Signing fee (€ per side, once)", p.cc],
-        ];
-        $("app").innerHTML =
-          `<h2>${esc(g.code)}, ${prod ? "provider" : "receiver"} in ${esc(g.game)}</h2><div class="cards">${cards.map(([a, b]) => `<div>${a}<b>${esc(b)}</b></div>`).join("")}</div>
-  <h2>Possible partners</h2><table><tr><th>Company<th>Distance (km)${prod ? "" : "<th>Waste"}</tr>${(g.partners || []).map((o) => `<tr><td>${esc(o.code)}<td>${esc(prod ? p.dist[o.code][g.code] : p.dist[g.code][o.code])}${prod ? "" : "<td>" + esc(o.waste)}</tr>`).join("")}</table>`;
         return g;
       }
 
@@ -746,13 +726,7 @@ group = async function (token) {
   const num = (t, id, v) =>
     `<label>${t} <input id="${id}" type="number" required step=".01" min="0" value="${v}"></label> `;
 
-  // Build dashboard wrapper and move infoPage's elements into Step 1 (Overview)
-  const h2 = $("app").querySelector("h2");
-  const cards = h2.nextElementSibling;
-  const partnersTitle = cards.nextElementSibling;
-  const partnersTable = partnersTitle.nextElementSibling;
-  h2.innerHTML = `<span class="co ${g.role === "receiver" ? "r" : ""}">${fullName(g.code)}</span>`;
-
+  $("app").replaceChildren();
   const statusText = start >= PER.length ? "Game finished"
     : open === null ? "Round status unavailable"
     : open ? `Round ${start + 1} is open · ${PER[start]}`
@@ -768,7 +742,102 @@ group = async function (token) {
      <div id="g-results" class="dash-pane"><div id="scores"></div></div>`,
   );
 
-  $("g-overview").append(h2, cards, partnersTitle, partnersTable);
+  function renderOverview(){
+    const d=g.data, p=g.params, capacity=req(d), usual=capacity*d.cost;
+    if(start>=PER.length){
+      $("g-overview").innerHTML=`<h2 class="co ${prod?"":"r"}">${esc(fullName(g.code))}</h2><section class="panel">All periods are complete. <button id="finalResults">View results →</button></section>`;
+      $("finalResults").onclick=()=>document.querySelector('[data-tab="results"]').click();
+      return;
+    }
+    const period=canOffer?"this period":"for "+PER[start];
+    const materialFactor=(g,code)=>prod?1:Number(d["s"+g.partners.find(o=>o.code===code).waste]);
+    const committed=g.contracts.filter(k=>k.status==="agreed" && k.first_rnd<=start && start<=k.last_rnd);
+    const incoming=g.contracts.filter(k=>k.status==="offered"&&k.offered_by!==g.code);
+    const other=k=>prod?k.receiver:k.producer;
+    const km=code=>prod?p.dist[code][g.code]:p.dist[g.code][code];
+    const amount=n=>+n.toFixed(4);
+    const cash=n=>"€"+n.toLocaleString("en-IE",{maximumFractionDigits:2});
+    const split=v=>(prod?v:100-v)/100;
+    let used=0,costs=0;
+    for(const k of committed){
+      used+=k.qty*materialFactor(g,k.producer);
+      costs+=k.qty*(split(k.treat)*p.urc+split(k.trans)*p.utc*km(other(k)));
+      if(k.first_rnd===start)costs+=Number(p.cc)+(prod?-k.pay:+k.pay);
+    }
+    const left=amount(capacity-used), savings=+(used*d.cost-costs).toFixed(8);
+    const agreedCost=usual-savings;
+    const minCost=Math.min(0,agreedCost), span=Math.max(usual,agreedCost)-minCost||1;
+    const costRow=(label,value,color)=>`
+      <div class="cost-row"><span>${label}</span>
+        <div class="cost-track" aria-hidden="true"><div style="background:${color};margin-left:${(Math.min(0,value)-minCost)/span*100}%;width:${Math.abs(value)/span*100}%"></div></div>
+        <b>${cash(value)}</b>
+      </div>`;
+    const pending=canOffer && incoming[0];
+    const tonnes=amount(committed.reduce((total,k)=>total+Number(k.qty),0));
+    const view=$("g-overview");
+    const expanded=$("assumptions")?.open;
+    view.innerHTML=`
+    <div class="role-title"><h2 class="co ${prod?"":"r"}">${esc(fullName(g.code))}</h2>${prod?`<b>Material ${esc(d.waste)}</b>`:""}</div>
+    <section class="panel position">
+      <div class="figures">
+        <div>
+          <div class="eyeline">${prod?"Waste to provide":"Waste to receive"} ${period}</div>
+          <div class="big">${prod?`${left} t <span>of ${capacity} t left</span>`:`${tonnes} t <span>in agreed contracts</span>`}</div>
+          <div class="meter" role="img" aria-label="${pc(used/capacity)} covered by agreements"><div style="width:${used/capacity*100}%"></div></div>
+          <div class="caption"><i></i>${prod?`${tonnes} t in agreed contracts (${pc(used/capacity)})`:`${amount(used)} of ${capacity} t of input replaced (${pc(used/capacity)}) · ${left} t left`}</div>
+        </div>
+        <div>
+          <div class="eyeline">Expected ${savings<0?"extra cost":"savings"} ${period}</div>
+          <div class="big ${savings<0?"over":""}">${cash(Math.abs(savings))}</div>
+          <div class="cost-chart">
+            ${costRow("Without contracts",usual,"#aab5b1")}
+            ${costRow("With agreed contracts",agreedCost,savings<0?"#db835d":"#74af8a")}
+          </div>
+        </div>
+      </div>
+      <details id="assumptions" ${expanded?"open":""}>
+        <summary>Company figures and calculations</summary>
+        <p>Demand ${esc(d.demand)} t × ${prod?"waste":"input"} coefficient ${esc(d.coef)}, rounded up to ${capacity} t per period. ${prod?"Disposing of":"Buying"} ${capacity} t at ${cash(d.cost)}/t costs ${cash(usual)}.</p>
+        ${prod?"":`<p>Each tonne of type A replaces ${esc(d.sA)} t of input. Each tonne of type B replaces ${esc(d.sB)} t.</p>`}
+        <p>You avoid ${cash(used*d.cost)} in ${prod?"disposal":"purchase"} costs. Your share of contract costs, including any fees and net payments, is ${cash(costs)}. Pending offers do not count.</p>
+        <p>Transport costs ${cash(p.utc)} per tonne per km. Treatment costs ${cash(p.urc)} per tonne shipped. Each team pays ${cash(p.cc)} once when a contract starts.</p>
+      </details>
+      ${pending?`<div class="reply"><div><b>${esc(other(pending))} offers ${esc(pending.qty)} t per period</b><small>${timeRange(pending)} · Your turn to respond</small></div>
+       <button id="review">Review offer →</button></div>`:""}
+    </section>
+    <section class="panel compare">
+      <h2>Compare ${prod?"receivers":"providers"}</h2>
+      <p>${prod?`Each tonne you send saves ${cash(d.cost)} in disposal. Negotiate your share of transport and treatment so you still save after the signing fee.`:
+       `Each tonne of input you replace saves ${cash(d.cost)}. Compare how much each material replaces before agreeing on transport and treatment costs.`}</p>
+      <div class="scroll"><table><thead><tr>
+        <th>Partner</th><th>Distance</th>${prod?"":"<th>Input replaced / t</th>"}<th>Transport / t</th><th aria-label="Action"></th></tr></thead>
+        <tbody>${[...g.partners].sort((a,b)=>km(a.code)-km(b.code)).map(o=>`<tr>
+        <td><b>${esc(o.code)}</b>${prod?"":" · Type "+esc(o.waste)}</td><td>${esc(km(o.code))} km</td>
+        ${prod?"":`<td>${materialFactor(g,o.code)} t</td>`}<td>${cash(km(o.code)*p.utc)}</td>
+        <td><button class="ghost" ${canOffer?"":"disabled"} data-partner="${esc(o.code)}" aria-label="Make an offer to ${esc(o.code)}">Make offer →</button></td></tr>`).join("")}</tbody>
+      </table></div>
+      <small>Transport and treatment (${cash(p.urc)}/t) are split between teams. Signing fee: ${cash(p.cc)} per team, once.</small>
+    </section>`;
+    view.onclick=e=>{
+      const partner=e.target.dataset.partner;
+      if(!partner&&e.target.id!=="review")return;
+      document.querySelector('[data-tab="contracts"]').click();
+      if(partner){
+        $("to").value=partner;
+        $("to").onchange();
+        $("q").focus({preventScroll:true});
+        $("q").select();
+        $("offer").scrollIntoView({block:"nearest"});
+      }else{
+        contractPage=1+Math.floor((g.contracts.length-1-g.contracts.findIndex(k=>k.id===pending.id))/pageSize);
+        renderContracts();
+        $("live").scrollIntoView({block:"nearest"});
+        showContract(pending);
+      }
+    };
+  }
+  renderOverview();
+
 
   sidebar([["overview","Overview"],["contracts","Contracts"],["results","Results"]],groupDashTab,id=>{
     groupDashTab=id;
@@ -981,6 +1050,7 @@ group = async function (token) {
     const historyChanged = JSON.stringify(g.history) !== JSON.stringify(next.history);
     g = next;
     if (changed) {
+      renderOverview();
       renderContracts();
       if (dialog.open) {
         const current = g.contracts.find(k => k.id === dialog.dataset.id);
@@ -1302,6 +1372,66 @@ textarea{display:block;box-sizing:border-box;font:inherit;width:100%;margin:4px 
 #round #live th{font-size:10px}
 #round #live .pager{font-size:13px}
 #roundControls button{font-size:13px;padding:6px}
+}
+.role-title,.reply{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.role-title{justify-content:flex-start;margin-bottom:14px}
+.role-title h2,.compare h2{margin:0}
+.role-title b{font-size:14px;border:2px solid var(--k);border-radius:6px;padding:1px 9px;background:white}
+.figures{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.figures>div+div{border-left:2px solid #ced6d0;padding-left:28px}
+.eyeline{text-transform:uppercase;letter-spacing:.065em;font-weight:700;font-size:13px}
+.big{font-size:38px;line-height:1.28;font-weight:700;letter-spacing:-.04em;margin:4px 0 9px}
+.big span{font-size:18px;font-weight:500;letter-spacing:-.015em}
+.caption,.position details,.compare small{font-size:14px}
+.meter{height:13px;border:2px solid var(--k);border-radius:5px;background:#f6f3ea;overflow:hidden;margin-bottom:6px}
+.meter div,.caption i{height:100%;background:#74af8a}
+.caption i{display:inline-block;width:11px;height:11px;border:1px solid var(--k);border-radius:2px;margin-right:6px}
+.over{color:#993b20}
+.position details{margin:14px 0 0;border-top:1px solid #cbd4ce;padding-top:12px}
+.position summary{width:fit-content}
+.reply{margin:16px 0 0;background:#fff2bc;border:2px solid var(--k);border-radius:8px;padding:11px 15px}
+.reply button{background:#ffda25}
+.reply small{font-size:14px}
+.compare p{margin:9px 0 14px}
+.compare td:last-child{text-align:right}
+.compare button{padding:3px 12px;font-size:14px;margin:0 3px 3px 0}
+.compare button:hover,.compare button:focus-visible{background:#ffd400}
+.compare small{margin-top:5px}
+@media(max-width:740px){
+ .figures{grid-template-columns:1fr;gap:15px}
+ .figures>div+div{border:0;border-top:1px solid #cbd4ce;padding:13px 0 0}
+ .big{font-size:30px}
+ .big span{font-size:16px}
+ .role-title h2,.compare h2{font-size:21px}
+ .role-title{gap:6px}
+ .role-title b{font-size:12px}
+ .compare table,.compare tbody{display:block}
+ .compare table{box-sizing:border-box}
+ .compare tr{display:grid;grid-template-columns:1fr auto;align-items:center;padding:9px;border-bottom:2px solid var(--k)}
+ .compare tr:last-child{border:0}
+ .compare td{font-size:13px;padding:0;border:0;grid-column:1}
+ .compare td:first-child{font-size:15px}
+ .compare td:nth-child(2)::after{content:" distance"}
+ .compare td:nth-last-child(2)::after{content:" transport / t"}
+ .compare td:nth-last-child(3):nth-child(3)::after{content:" replaced / t"}
+ .compare td:last-child{grid-column:2;grid-row:1/5}
+ .compare button{font-size:13px;padding:5px 7px}
+ .compare thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .compare p,.compare small,.caption{font-size:13px}
+ .reply{padding:10px;gap:6px}
+ .reply button{margin-left:0;font-size:14px}
+ .eyeline{font-size:12px}
+}
+
+.cost-chart{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;font-size:14px;align-items:center;font-variant-numeric:tabular-nums;container-type:inline-size}
+.cost-row{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center}
+.cost-row b{text-align:right}
+.cost-track{background:#f6f3ea;border-radius:4px;height:13px;overflow:hidden}
+.cost-track div{height:100%;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--k)}
+@container (max-width:370px){
+.cost-row{row-gap:3px}
+.cost-track{grid-row:2;grid-column:1/-1}
+.cost-row b{grid-column:3}
 }
 </style>`);
 
