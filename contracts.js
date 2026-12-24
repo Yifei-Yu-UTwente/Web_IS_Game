@@ -105,7 +105,7 @@ group = async function (token) {
   let g = await infoPage(token);
   if (!g) return;
   setTitle(g.game);
-  $("app").querySelector("h2").textContent = g.code;
+  $("app").querySelector("h2").innerHTML = `<span class="co ${g.role === "receiver" ? "r" : ""}">${fullName(g.code)}</span>`;
   const open = must(await db.rpc("is_round_open", { p_token: token }));
   const start = g.rnd,
     prod = g.role === "producer",
@@ -273,7 +273,7 @@ list = async function (game) {
     if (s === seen || $("pick")?.value !== id) return;
     seen = s;
     document
-      .querySelectorAll("#list input")
+      .querySelectorAll("#list input, #list select")
       .forEach((el) => (el.disabled = g.rnd > 0 || ks.length > 0));
     $("round").innerHTML =
       `<h2>${!g.is_open && g.rnd > 0 ? `Round ${g.rnd} closed` : `Round ${g.rnd + 1} open: ${PER[g.rnd]}`}</h2><p><button id="close" ${g.is_open && g.rnd < 14 ? "" : "disabled"}>Close current round</button> <button id="open" ${!g.is_open && g.rnd < 14 ? "" : "disabled"}>Open new round</button></p><h3>All contracts</h3>` +
@@ -371,27 +371,8 @@ function setTitle(name) {
   $("gametag")?.remove();
   if (name) document.querySelector("h1").insertAdjacentHTML("beforeend", `<span id="gametag">${esc(name)}</span>`);
 }
-function decorate() {
-  const walker = document.createTreeWalker($("app"), 4), nodes = [];
-  while (walker.nextNode()) if (/\bW[PR]\d+\b/.test(walker.currentNode.data) && !walker.currentNode.parentElement.closest(".co,.key,svg")) nodes.push(walker.currentNode);
-  for (const node of nodes) {
-    const parent = node.parentElement;
-    if (parent.tagName === "OPTION") {
-      if (!parent.dataset.named) {
-        parent.value = parent.value;
-        parent.dataset.named = 1;
-        parent.text = parent.text.replace(/\bW[PR]\d+\b/, fullName);
-      }
-      continue;
-    }
-    const span = document.createElement("span");
-    span.innerHTML = esc(node.data).replace(/\bW[PR]\d+\b/g, (c) => `<span class="co ${c[1] === "R" ? "r" : ""}">${fullName(c)}</span>`);
-    node.replaceWith(...span.childNodes);
-  }
-}
-new MutationObserver(decorate).observe($("app"), { childList: true, subtree: true });
 let tab = "list", groupTab = "mine", gameList = [];
-const TABS = [["new", "New game"], ["list", "Setup game"], ["round", "Manage game"], ["scores", "Results"]];
+const TABS = [["new", "New game"], ["list", "Current game"], ["round", "Manage game"], ["scores", "Results"]];
 function showTab() {
   const form = $("setup");
   if (!form || !$("tabs")) return;
@@ -414,11 +395,63 @@ function foldBlocks() {
     d.open = true;
   });
 }
+LABEL.waste = "Material type";
+// Parameters, distance and material type on the Current game page
+async function setupBlocks(game) {
+  const box = $("list"), intro = box?.querySelector(":scope > p");
+  if (!intro) return;
+  const locked = !!box.querySelector("input")?.disabled, off = locked ? "disabled" : "";
+  const p = game.params;
+  const field = (key, label) => `<label>${label} <input type="number" min="0" step=".01" max="100000" required data-param="${key}" value="${p[key]}" ${off}></label> `;
+  const params = document.createElement("details");
+  params.innerHTML = `<summary>Parameters</summary><p>${field("utc", "Transport (€ per t·km)")}${field("urc", "Treatment (€ per t)")}${field("cc", "Signing (€ per side)")}</p><small>${locked ? "Locked: this game already has an offer or a closed round." : "Settings lock at the first offer or close."}</small>`;
+  intro.replaceWith(params);
+  box.querySelector("details:not(:first-child) > summary").textContent = "Distance (km)";
+  params.querySelectorAll("input").forEach((input) => {
+    input.onchange = async (e) => {
+      e.stopPropagation();
+      const key = input.dataset.param, old = p[key];
+      if (input.value === "" || !input.checkValidity()) { input.value = old; return; }
+      p[key] = +input.value;
+      try {
+        must(await db.from("games").update({ params: p }).eq("id", game.id));
+        say("Saved.");
+      } catch (err) {
+        p[key] = old;
+        input.value = old;
+      }
+    };
+  });
+  const companies = must(await db.from("companies").select("id,data").eq("game_id", game.id));
+  box.querySelectorAll(":scope > h3").forEach((h) => {
+    const provider = h.textContent === "Providers", table = h.nextElementSibling;
+    h.textContent = provider ? "Waste Providers (WP)" : "Waste Receivers (WR)";
+    if (!provider) return;
+    table.querySelectorAll("tr").forEach((tr, n) => {
+      const first = tr.firstElementChild;
+      if (!n) { first.insertAdjacentHTML("afterend", "<th>Material type"); return; }
+      const id = tr.querySelector("input[data-id]").dataset.id, c = companies.find((x) => x.id === id);
+      first.textContent = first.textContent.split(" ")[0];
+      first.insertAdjacentHTML("afterend", `<td><select aria-label="Material type of ${first.textContent}" ${off}>${["A", "B"].map((m) => `<option ${c.data.waste === m ? "selected" : ""}>${m}</option>`).join("")}</select>`);
+      const select = first.nextElementSibling.firstElementChild;
+      select.onchange = async (e) => {
+        e.stopPropagation();
+        try {
+          must(await db.from("companies").update({ data: { ...c.data, waste: select.value } }).eq("id", id));
+          say("Saved.");
+        } finally {
+          await list(game); // reload so later edits keep the new type
+        }
+      };
+    });
+  });
+}
 const roundList = list;
 list = async function (game) {
   const done = roundList(game);
   showTab();
   await done;
+  await setupBlocks(game);
   foldBlocks();
   showTab();
 };
@@ -435,7 +468,7 @@ master = async function () {
       const g = gameList.find((x) => x.id === o.value);
       if (g) o.text = `${g.name} · ${g.rnd > 13 ? "finished" : "period " + (g.rnd + 1)} · created ${new Date(g.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`;
     }
-    pick.previousElementSibling.textContent = `Your games (${gameList.length})`;
+    pick.previousElementSibling.textContent = "Select your games";
     $("app").prepend(pick.previousElementSibling, pick, $("del"));
   } else tab = "new";
   $("name").value = "Class game " + (gameList.length + 1);
