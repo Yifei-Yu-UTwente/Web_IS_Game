@@ -21,6 +21,7 @@ const HEAD = ["Provider → receiver", "Periods", "t / period", "Treatment paid 
 const money = (x) => "€" + Number(x).toFixed(2);
 const COLORS = ["#0057ff", "#e6007a", "#00875a", "#e85d00", "#7b2ff7", "#008ea8", "#c4001a", "#8a6d00"];
 const order = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+
 function chart(history, codes, all, i, title) {
   const n = history.length, end = PER.length;
   const series = codes.map((c) => {
@@ -56,12 +57,14 @@ function chart(history, codes, all, i, title) {
   const key = series.map((a) => `<span class="key" style="color:${a.color}"><b>${a.c.startsWith("WP") ? "●" : "■"} ${fullName(a.c)}</b> ${pc(a.past[n - 1])}</span>`).join(" ");
   return `<section class="panel"><h3>${title} score</h3><p>${key}</p><div class="scroll">${svg}</svg></div></section>`;
 }
+
 function board(history, only) {
   if (!history.length) return `<section class="panel">Scores appear after the first period closes.</section>`;
   const all = Object.keys(history.at(-1)).sort(order), codes = only ? [only] : all;
   return `<p>Solid lines show closed periods. Dashed lines project the score if the latest period's performance repeats until period ${PER.length}.</p>` +
     ["Environmental", "Economic"].map((t, i) => chart(history, codes, all, i, t)).join("");
 }
+
 function ranking(history) {
   if (!history.length) return "";
   const h = history.at(-1), score = (c) => h[c][0] + h[c][1];
@@ -70,6 +73,7 @@ function ranking(history) {
       Object.keys(h).filter((c) => c.startsWith(p)).sort((a, b) => score(b) - score(a))
         .map((c, k) => `<tr><td>${k + 1}<td>${c}<td>${pc(h[c][0])}<td>${pc(h[c][1])}</tr>`))).join("");
 }
+
 function work(g, index) {
   const entry = g.history[index]?.[g.code], a = entry?.[3];
   if (!a) return "";
@@ -79,6 +83,7 @@ function work(g, index) {
  <p>Usual cost ${money(a.base)}. Remaining purchases or disposal ${money(a.remaining)} + treatment ${money(a.treatment)} + transport ${money(a.freight)} + fees ${money(a.fees)} + net payment (${money(a.transfer)}) = ${money(a.actual)}.</p>
  <b>Savings ${money(a.base - a.actual)}</b></details>`;
 }
+
 function showResults(g) {
   if (!g.code) {
     $("scores").innerHTML = `<h2>Results: all groups</h2>` + board(g.history) + ranking(g.history);
@@ -98,6 +103,7 @@ function showResults(g) {
     render(g.history.length - 1);
   };
 }
+
 let timer;
 const infoPage = group;
 group = async function (token) {
@@ -247,6 +253,7 @@ group = async function (token) {
   paint();
   timer = setInterval(refresh, 5000);
 };
+
 const companyList = list;
 list = async function (game) {
   await companyList(game);
@@ -319,6 +326,7 @@ list = async function (game) {
   await paint();
   timer = setInterval(paint, 5000);
 };
+
 const baseMaster = master;
 master = async function () {
   clearInterval(timer);
@@ -346,6 +354,7 @@ master = async function () {
     say("Game deleted.");
   };
 };
+
 // Sidebar, game name in the title and readable group names
 document.head.insertAdjacentHTML("beforeend", `<style>[hidden]{display:none!important}
 h1{flex-wrap:wrap}#gametag{background:#e6007a;color:#fff;padding:2px 14px;border-radius:6px}
@@ -353,6 +362,7 @@ h1{flex-wrap:wrap}#gametag{background:#e6007a;color:#fff;padding:2px 14px;border
 .tabs button,.switch button{background:#fff}.tabs button[aria-pressed=true],.switch button[aria-pressed=true]{background:#ffd400}
 .co{font-weight:700;color:#0057ff}.co.r{color:#c4006a}#round h3{margin:44px 0 16px}
 .key{display:inline-block;margin:0 14px 4px 0}.scroll svg{min-width:520px}</style>`);
+
 function sidebar(items, current, onPick) {
   $("tabs")?.remove();
   document.querySelector("h1").insertAdjacentHTML("afterend",
@@ -367,12 +377,15 @@ function sidebar(items, current, onPick) {
   press(current);
   onPick(current);
 }
+
 function setTitle(name) {
   $("gametag")?.remove();
   if (name) document.querySelector("h1").insertAdjacentHTML("beforeend", `<span id="gametag">${esc(name)}</span>`);
 }
+
 let tab = "list", groupTab = "mine", gameList = [];
 const TABS = [["new", "New game"], ["list", "Current game"], ["round", "Manage game"], ["scores", "Results"]];
+
 function showTab() {
   const form = $("setup");
   if (!form || !$("tabs")) return;
@@ -380,8 +393,12 @@ function showTab() {
   if ($("del")) $("del").hidden = tab !== "list";
   for (const id of ["list", "round", "scores"]) if ($(id)) $(id).hidden = tab !== id;
 }
+
 document.head.insertAdjacentHTML("beforeend", `<style>#list>*{margin:0 0 24px}
+#list>.settings-heading h2{margin:0 0 8px}
+#list>.settings-heading p{margin:0}
 #list details.panel>summary{font-size:18px;font-weight:700}#list details.panel[open]>summary{margin-bottom:12px}</style>`);
+
 // Route distances, providers and receivers: same kind of block, open by default
 function foldBlocks() {
   $("list")?.querySelectorAll(":scope > h3").forEach((h) => {
@@ -395,7 +412,9 @@ function foldBlocks() {
     d.open = true;
   });
 }
+
 LABEL.waste = "Material type";
+
 // Parameters, distance and material type on the Current game page
 async function setupBlocks(game) {
   const box = $("list"), intro = box?.querySelector(":scope > p");
@@ -403,10 +422,21 @@ async function setupBlocks(game) {
   const locked = !!box.querySelector("input")?.disabled, off = locked ? "disabled" : "";
   const p = game.params;
   const field = (key, label) => `<label>${label} <input type="number" min="0" step=".01" max="100000" required data-param="${key}" value="${p[key]}" ${off}></label> `;
+
+  const heading = document.createElement("section");
+  heading.className = "settings-heading";
+  heading.innerHTML = `<h2>Settings</h2><p>Settings are adjustable only when a round is closed.</p>`;
+
   const params = document.createElement("details");
-  params.innerHTML = `<summary>Parameters</summary><p>${field("utc", "Transport (€ per t·km)")}${field("urc", "Treatment (€ per t)")}${field("cc", "Signing (€ per side)")}</p><small>${locked ? "Locked: this game already has an offer or a closed round." : "Settings lock at the first offer or close."}</small>`;
-  intro.replaceWith(params);
-  box.querySelector("details:not(:first-child) > summary").textContent = "Distance (km)";
+  params.innerHTML = `<summary>Parameters</summary><p>${field("utc", "Transport (€ per t·km)")}${field("urc", "Treatment (€ per t)")}${field("cc", "Signing (€ per side)")}</p>`;
+
+  intro.replaceWith(heading, params);
+
+  const distanceBlock = [...box.querySelectorAll(":scope > details")].find((d) => d !== params);
+  if (distanceBlock?.querySelector("summary")) {
+    distanceBlock.querySelector("summary").textContent = "Distances (km)";
+  }
+
   params.querySelectorAll("input").forEach((input) => {
     input.onchange = async (e) => {
       e.stopPropagation();
@@ -422,6 +452,7 @@ async function setupBlocks(game) {
       }
     };
   });
+
   const companies = must(await db.from("companies").select("id,data").eq("game_id", game.id));
   box.querySelectorAll(":scope > h3").forEach((h) => {
     const provider = h.textContent === "Providers", table = h.nextElementSibling;
@@ -446,6 +477,7 @@ async function setupBlocks(game) {
     });
   });
 }
+
 const roundList = list;
 list = async function (game) {
   const done = roundList(game);
@@ -455,6 +487,7 @@ list = async function (game) {
   foldBlocks();
   showTab();
 };
+
 const deleteMaster = master;
 master = async function () {
   await deleteMaster();
@@ -480,6 +513,7 @@ master = async function () {
   pick?.addEventListener("change", title);
   title();
 };
+
 const baseCreate = create;
 create = async function () {
   const running = gameList.filter((g) => g.rnd <= 13);
@@ -499,9 +533,11 @@ create = async function () {
   tab = "list";
   await baseCreate();
 };
+
 window.addEventListener("unhandledrejection", (e) =>
   say(e.reason?.message || "Connection failed. Please retry."),
 );
+
 const baseRoute = route;
 const go = () => {
   clearInterval(timer);
