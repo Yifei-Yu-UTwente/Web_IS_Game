@@ -105,60 +105,136 @@ function showResults(g) {
 }
 
 let timer;
+let groupDashTab = "overview";
 const infoPage = group;
 group = async function (token) {
   $("app").replaceChildren();
   let g = await infoPage(token);
   if (!g) return;
   setTitle(g.game);
-  $("app").querySelector("h2").innerHTML = `<span class="co ${g.role === "receiver" ? "r" : ""}">${fullName(g.code)}</span>`;
   const open = must(await db.rpc("is_round_open", { p_token: token }));
   const start = g.rnd,
     prod = g.role === "producer",
+    canOffer = open && start < PER.length,
     opts = PER.map((p, i) =>
       i < start ? "" : `<option value="${i}">${p}</option>`,
     ).join("");
   const num = (t, id, v) =>
     `<label>${t} <input id="${id}" type="number" required step=".01" min="0" value="${v}"></label> `;
+
+  // Build dashboard wrapper and move infoPage's elements into Step 1 (Overview)
+  const h2 = $("app").querySelector("h2");
+  const cards = h2.nextElementSibling;
+  const partnersTitle = cards.nextElementSibling;
+  const partnersTable = partnersTitle.nextElementSibling;
+  h2.innerHTML = `<span class="co ${g.role === "receiver" ? "r" : ""}">${fullName(g.code)}</span>`;
+
+  const statusText =
+    !open && start > 0
+      ? `Round ${start} is closed — review results while you wait${start > 13 ? "." : " for the next round to open."}`
+      : start > 13
+        ? "Game finished"
+        : `Round ${start + 1} is open · ${PER[start]}`;
+
   $("app").insertAdjacentHTML(
-    "beforeend",
-    `<section id="offer"><h2>Make an offer</h2><p><label>Partner <select id="to">${(g.partners || []).map((o) => `<option>${o.code}</option>`).join("")}</select></label> <label>From <select id="f">${opts}</select></label> <label>Until <select id="l">${opts}</select></label></p><p>${num("Tonnes per period", "q", 10)}${num("You pay treatment %", "g", 50)}${num("You pay transport %", "a", 50)}<label>One-off payment <select id="dir"><option value="me">You pay the ${prod ? "receiver" : "provider"}</option><option value="them">The ${prod ? "receiver" : "provider"} pays you</option></select></label> ${num("Amount € (once)", "pay", 0)}</p><div id="guide" class="panel"></div><button id="send">Send offer</button></section><div id="live"></div><div id="scores"></div>`,
+    "afterbegin",
+    `<div class="dash-status ${canOffer ? "open" : "closed"}">${statusText}</div>
+     <div id="g-overview" class="dash-pane"></div>
+     <div id="g-offer" class="dash-pane"></div>
+     <div id="g-results" class="dash-pane"><div id="live"></div><div id="scores"></div></div>`,
   );
-  const guide = () => {
-    const partner = $("to").value,
-      p = g.params,
-      d = g.data;
-    const km = prod ? p.dist[partner][g.code] : p.dist[g.code][partner];
-    const factor = prod
-      ? 1
-      : d["s" + g.partners.find((o) => o.code === partner).waste];
-    $("guide").innerHTML = `<h3>Try one period on paper</h3>
-   <b>${km} km · ${req(d)} t per period · ${money(d.cost)}/t ${prod ? "disposal" : "purchase"}</b>
-   <ol><li>${prod ? "Waste diverted = tonnes sent." : "Input replaced = tonnes received × " + factor + "."} Multiply by ${money(d.cost)} for avoided cost.</li>
-   <li>Subtract your shares of treatment (tonnes × €${p.urc}) and freight (tonnes × ${km} × €${p.utc}). Use the percentages you enter as your share; your partner pays the rest.</li>
-   <li>In the first period of each deal only, subtract €${p.cc} and subtract a payment you make, or add a payment you receive.</li></ol>
-   <p>Include other active deals. Divide total tonnes ${prod ? "diverted" : "replaced"} by ${req(d)} for your environmental score. Divide savings by the usual cost (${req(d)} × €${d.cost}) for your economic score. Multiply each by 100 for %.</p>
-   <small>Use the tonnes shipped for both shared costs. Can both sides save money? Compare your notes after the game master closes the period.</small>`;
+
+  $("g-overview").append(h2, cards, partnersTitle, partnersTable);
+
+  // If the round just closed while they were on the Offer tab, move them to Contracts & Results
+  if (!canOffer && groupDashTab === "offer") groupDashTab = "results";
+
+  const showGroupTab = () => {
+    $("g-overview").hidden = groupDashTab !== "overview";
+    $("g-offer").hidden = groupDashTab !== "offer";
+    $("g-results").hidden = groupDashTab !== "results";
   };
-  const notesKey = (i) => "is-notes-" + token + "-" + i;
-  if (start > 0 && sessionStorage.getItem(notesKey(start - 1))) {
-    const note = document.createElement("p");
-    note.textContent =
-      "Your previous estimate (period " +
-      start +
-      "): " +
-      sessionStorage.getItem(notesKey(start - 1));
-    $("scores").before(note);
+
+  sidebar(
+    [
+      ["overview", "1. Overview"],
+      ["offer", canOffer ? "2. Make Offer" : "2. Make Offer (Closed)"],
+      ["results", "3. Contracts & Results"],
+    ],
+    groupDashTab,
+    (id) => {
+      if (id === "offer" && !canOffer) {
+        say("The current round is closed. You cannot send offers right now.");
+        return;
+      }
+      groupDashTab = id;
+      showGroupTab();
+    },
+  );
+  showGroupTab();
+
+  // Disable Offer tab visually when round is closed
+  if (!canOffer) {
+    const offerBtn = $("tabs")?.querySelector('[data-tab="offer"]');
+    if (offerBtn) offerBtn.disabled = true;
   }
-  if (start >= PER.length || !open) $("offer").remove();
-  else {
-    $("guide").insertAdjacentHTML(
-      "afterend",
-      '<label>Optional estimate for this period <input id="notes" type="text" maxlength="160" style="width:28em" placeholder="Tonnes, savings or scores · private to this tab"></label>',
-    );
+
+  // Step 2: Make an Offer pane
+  const notesKey = (i) => "is-notes-" + token + "-" + i;
+  if (!canOffer) {
+    $("g-offer").innerHTML = `<section class="panel"><p><b>No active offer window.</b> ${start > 13 ? "The game has finished." : "Wait for the game master to open the next round."}</p></section>`;
+  } else {
+    $("g-offer").innerHTML =
+      `<section id="offer" class="panel">
+        <div class="offer-head">
+          <h2>Make an offer</h2>
+          <p class="muted">Select a partner, period range, volume, and cost split.</p>
+        </div>
+        <div class="form-grid">
+          <label>Partner <select id="to">${(g.partners || []).map((o) => `<option>${o.code}</option>`).join("")}</select></label>
+          <label>From <select id="f">${opts}</select></label>
+          <label>Until <select id="l">${opts}</select></label>
+          ${num("Tonnes per period", "q", 10)}
+          ${num("You pay treatment %", "g", 50)}
+          ${num("You pay transport %", "a", 50)}
+          <label>One-off payment <select id="dir"><option value="me">You pay the ${prod ? "receiver" : "provider"}</option><option value="them">The ${prod ? "receiver" : "provider"} pays you</option></select></label>
+          ${num("Amount € (once)", "pay", 0)}
+        </div>
+        <div class="offer-notes">
+          <label style="width:100%">Optional estimate for this period
+            <input id="notes" type="text" maxlength="160" style="width:100%;max-width:34em" placeholder="Tonnes, savings or scores · private to this tab">
+          </label>
+        </div>
+        <div class="offer-actions">
+          <button id="send">Send offer</button>
+          <button type="button" id="goResults" class="ghost">Go to Contracts & Results →</button>
+        </div>
+        <details id="guide-wrap" class="guide-box">
+          <summary>Try one period on paper (calculation guide)</summary>
+          <div id="guide"></div>
+        </details>
+      </section>`;
+
     const notes = $("notes");
     notes.value = sessionStorage.getItem(notesKey(start)) || "";
     notes.oninput = () => sessionStorage.setItem(notesKey(start), notes.value);
+
+    const guide = () => {
+      const partner = $("to").value,
+        p = g.params,
+        d = g.data;
+      const km = prod ? p.dist[partner][g.code] : p.dist[g.code][partner];
+      const factor = prod
+        ? 1
+        : d["s" + g.partners.find((o) => o.code === partner).waste];
+      $("guide").innerHTML = `
+        <p><b>${km} km · ${req(d)} t per period · ${money(d.cost)}/t ${prod ? "disposal" : "purchase"}</b></p>
+        <ol><li>${prod ? "Waste diverted = tonnes sent." : "Input replaced = tonnes received × " + factor + "."} Multiply by ${money(d.cost)} for avoided cost.</li>
+        <li>Subtract your shares of treatment (tonnes × €${p.urc}) and freight (tonnes × ${km} × €${p.utc}). Use the percentages you enter as your share; your partner pays the rest.</li>
+        <li>In the first period of each deal only, subtract €${p.cc} and subtract a payment you make, or add a payment you receive.</li></ol>
+        <p>Include other active deals. Divide total tonnes ${prod ? "diverted" : "replaced"} by ${req(d)} for your environmental score. Divide savings by the usual cost (${req(d)} × €${d.cost}) for your economic score. Multiply each by 100 for %.</p>
+        <small>Use the tonnes shipped for both shared costs. Can both sides save money? Compare your notes after the game master closes the period.</small>`;
+    };
 
     $("to").onchange = guide;
     guide();
@@ -167,6 +243,11 @@ group = async function (token) {
     };
     $("q").min = ".01";
     $("g").max = $("a").max = "100";
+    $("goResults").onclick = () => {
+      groupDashTab = "results";
+      $("tabs")?.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tab === "results"));
+      showGroupTab();
+    };
     $("send").onclick = async (e) => {
       const btn = e.target;
       for (const id of ["q", "g", "a", "pay"])
@@ -185,13 +266,26 @@ group = async function (token) {
             p_pay: +$("pay").value * (($("dir").value === "me") === prod ? -1 : 1),
           }),
         );
-        say("Offer sent.");
+        say("Offer sent. View or manage it under Contracts & Results.");
         await refresh();
       } finally {
         btn.disabled = false;
       }
     };
   }
+
+  // Show previous estimate in Contracts & Results if it exists
+  if (start > 0 && sessionStorage.getItem(notesKey(start - 1))) {
+    const note = document.createElement("p");
+    note.className = "panel";
+    note.textContent =
+      "Your previous estimate (period " +
+      start +
+      "): " +
+      sessionStorage.getItem(notesKey(start - 1));
+    $("scores").before(note);
+  }
+
   const asProvider = (id) => prod ? +$(id).value : +(100 - $(id).value).toFixed(2);
   let seen = "";
   const paint = () => {
@@ -231,12 +325,6 @@ group = async function (token) {
     }
     paint();
   };
-  $("app")
-    .querySelector("h2")
-    .insertAdjacentHTML(
-      "beforebegin",
-      `<p><b>${!open && start > 0 ? `Round ${start} is closed. Review your results while you wait${start > 13 ? "." : " for the next round to open."}` : start > 13 ? "Game finished" : `Round ${start + 1} is open: ${PER[start]}`}</b></p>`,
-    );
   $("live").onclick = async (e) => {
     const id = e.target.dataset.id;
     if (!id) return;
@@ -355,14 +443,29 @@ master = async function () {
   };
 };
 
-// Sidebar, game name in the title and readable group names
+// Sidebar, dashboard styles, game name in the title and readable group names
 document.head.insertAdjacentHTML("beforeend", `<style>[hidden]{display:none!important}
 h1{flex-wrap:wrap}#gametag{background:#e6007a;color:#fff;padding:2px 14px;border-radius:6px}
 .tabs{display:flex;flex-wrap:wrap;gap:8px;background:#1d2b28;padding:10px;border-radius:8px;margin:0 0 24px}
 .tabs button,.switch button{background:#fff}.tabs button[aria-pressed=true],.switch button[aria-pressed=true]{background:#ffd400}
+.tabs button:disabled{opacity:.5;cursor:not-allowed}
 .co{font-weight:700;color:#0057ff}.co.r{color:#c4006a}#round h3{margin:44px 0 16px}
 .key{display:inline-block;margin:0 14px 4px 0}.scroll svg{min-width:520px}
-.settings-heading{margin-top:32px}</style>`);
+.dash-status{display:inline-block;font-weight:700;font-size:14px;padding:6px 14px;border:2px solid var(--k);border-radius:999px;margin:0 0 18px;box-shadow:2px 2px 0 var(--k)}
+.dash-status.open{background:#c5d9ca}
+.dash-status.closed{background:#ede8d9}
+.dash-pane>h2:first-child{margin-top:8px}
+.offer-head h2{margin:0 0 4px}
+.offer-head .muted{margin:0 0 18px;font-size:14px;opacity:.85}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 14px;margin:0 0 14px}
+.form-grid label{margin:0}
+.form-grid input,.form-grid select{width:100%;margin:4px 0 0}
+.offer-notes{margin:12px 0 16px}
+.offer-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0 14px}
+button.ghost{background:#fff}
+.guide-box{margin:16px 0 0;padding:12px 14px;background:#f6f3ea;border:2px solid var(--k);border-radius:8px}
+.guide-box summary{font-size:15px}
+.settings-heading{margin:48px 0 16px !important}</style>`);
 
 function sidebar(items, current, onPick) {
   $("tabs")?.remove();
@@ -385,7 +488,7 @@ function setTitle(name) {
 }
 
 let tab = "list", groupTab = "mine", gameList = [];
-const TABS = [["new", "New game"], ["list", "Current game"], ["round", "Manage game"], ["scores", "Results"]];
+const TABS = [["new", "New game"], ["list", "Setup game"], ["round", "Manage game"], ["scores", "Results"]];
 
 function showTab() {
   const form = $("setup");
@@ -416,7 +519,7 @@ function foldBlocks() {
 
 LABEL.waste = "Material type";
 
-// Parameters, distance and material type on the Current game page
+// Parameters, distance and material type on the Setup game page
 async function setupBlocks(game) {
   const box = $("list"), intro = box?.querySelector(":scope > p");
   if (!intro) return;
