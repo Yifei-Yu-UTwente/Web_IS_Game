@@ -108,14 +108,30 @@ function showResults(g) {
 }
 
 let timer;
-let groupDashTab = "overview";
+let groupDashTab = "overview", contractPage = 1, activeGroup;
 const infoPage = group;
 group = async function (token) {
-  $("app").replaceChildren();
+  if (activeGroup !== token) {
+    activeGroup = token;
+    contractPage = 1;
+    groupDashTab = "overview";
+    groupTab = "mine";
+  }
   let g = await infoPage(token);
-  if (!g) return;
+  if (!g) {
+    $("app").replaceChildren();
+    return;
+  }
   setTitle(g.game);
-  const open = must(await db.rpc("is_round_open", { p_token: token }));
+  const roundState = async () => {
+    const result = await db.rpc("is_round_open", { p_token: token });
+    if (["PGRST202", "42883"].includes(result.error?.code)) {
+      say("Round controls are unavailable. Ask your game master to check the is_round_open function in Supabase.");
+      return null;
+    }
+    return must(result);
+  };
+  const open = await roundState();
   const start = g.rnd,
     prod = g.role === "producer",
     canOffer = open && start < PER.length,
@@ -133,53 +149,27 @@ group = async function (token) {
   h2.innerHTML = `<span class="co ${g.role === "receiver" ? "r" : ""}">${fullName(g.code)}</span>`;
 
   const statusText = start >= PER.length ? "Game finished"
+    : open === null ? "Round status unavailable"
     : open ? `Round ${start + 1} is open · ${PER[start]}`
     : start === 0 ? "Waiting for round 1 to open"
     : `Round ${start} is closed · Review your results while you wait`;
 
   $("app").insertAdjacentHTML(
     "afterbegin",
-    `<div class="dash-status ${canOffer ? "open" : "closed"}">${statusText}</div>
+    `<div class="dash-status ${canOffer ? "open" : "closed"}">${esc(g.code)} · ${statusText}</div>
      <div id="g-overview" class="dash-pane"></div>
-     <div id="g-offer" class="dash-pane"></div>
-     <div id="g-results" class="dash-pane"><div id="live"></div><div id="scores"></div></div>`,
+     <dialog class="panel" id="contractDialog" aria-labelledby="contractTitle"></dialog>
+     <div id="g-contracts" class="dash-pane"><div id="g-offer"></div><section id="live" class="panel"></section></div>
+     <div id="g-results" class="dash-pane"><div id="scores"></div></div>`,
   );
 
   $("g-overview").append(h2, cards, partnersTitle, partnersTable);
 
-  // If the round just closed while they were on the Offer tab, move them to Contracts & Results
-  if (!canOffer && groupDashTab === "offer") groupDashTab = "results";
-
-  const showGroupTab = () => {
-    $("g-overview").hidden = groupDashTab !== "overview";
-    $("g-offer").hidden = groupDashTab !== "offer";
-    $("g-results").hidden = groupDashTab !== "results";
-  };
-
-  sidebar(
-    [
-      ["overview", "1. Overview"],
-      ["offer", canOffer ? "2. Make Offer" : "2. Make Offer (Closed)"],
-      ["results", "3. Contracts & Results"],
-    ],
-    groupDashTab,
-    (id) => {
-      if (id === "offer" && !canOffer) {
-        say("The current round is closed. You cannot send offers right now.");
-        return;
-      }
-      groupDashTab = id;
-      showGroupTab();
-    },
-  );
-  showGroupTab();
-
-  // Disable Offer tab visually when round is closed
-  if (!canOffer) {
-    const offerBtn = $("tabs")?.querySelector('[data-tab="offer"]');
-    if (offerBtn) offerBtn.disabled = true;
-  }
-
+  sidebar([["overview","Overview"],["contracts","Contracts"],["results","Results"]],groupDashTab,id=>{
+    groupDashTab=id;
+    for(const page of ["overview","contracts","results"]) $("g-"+page).hidden = page!==id;
+    say("");
+  });
   // Step 2: Make an Offer pane
   const notesKey = (i) => "is-notes-" + token + "-" + i;
   if (!canOffer) {
@@ -204,21 +194,25 @@ group = async function (token) {
           <label>One-off payment <select id="dir"><option value="me">You pay the ${prod ? "receiver" : "provider"}</option><option value="them">The ${prod ? "receiver" : "provider"} pays you</option></select></label>
           ${num("Amount € (once)", "pay", 0)}
         </div>
-        <div class="offer-notes">
-          <label style="width:100%">Optional estimate for this period
-            <input id="notes" type="text" maxlength="160" style="width:100%;max-width:34em" placeholder="Tonnes, savings or scores · private to this tab">
-          </label>
-        </div>
+        <label class="message-label">
+          <span>Message to partner (optional)<small id="counter">0 / 120</small></span>
+          <textarea id="comment" rows="2" maxlength="120" placeholder="Suggest a cost split or explain your offer…" aria-describedby="counter"></textarea>
+        </label>
         <div class="offer-actions">
           <button id="send">Send offer</button>
-          <button type="button" id="goResults" class="ghost">Go to Contracts & Results →</button>
+          <span id="feedback" role="status"></span>
         </div>
         <details id="guide-wrap" class="guide-box">
           <summary>Try one period on paper (calculation guide)</summary>
           <div id="guide"></div>
+          <label class="private-label">Private estimate for this period
+            <input id="notes" type="text" maxlength="160" placeholder="Only you can see this estimate">
+          </label>
         </details>
       </section>`;
-
+    $("comment").oninput = () => {
+      $("counter").textContent = $("comment").value.length + " / 120";
+    };
     const notes = $("notes");
     notes.value = sessionStorage.getItem(notesKey(start)) || "";
     notes.oninput = () => sessionStorage.setItem(notesKey(start), notes.value);
@@ -248,38 +242,44 @@ group = async function (token) {
     };
     $("q").min = ".01";
     $("g").max = $("a").max = "100";
-    $("goResults").onclick = () => {
-      groupDashTab = "results";
-      $("tabs")?.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tab === "results"));
-      showGroupTab();
-    };
     $("send").onclick = async (e) => {
       const btn = e.target;
-      for (const id of ["q", "g", "a", "pay"])
+      for (const id of ["q", "g", "a", "pay", "comment"])
         if (!$(id).reportValidity()) return;
       btn.disabled = true;
       try {
-        must(
-          await db.rpc("offer_contract", {
-            p_token: token,
-            p_partner: $("to").value,
-            p_first: +$("f").value,
-            p_last: +$("l").value,
-            p_qty: +$("q").value,
-            p_treat: asProvider("g"),
-            p_trans: asProvider("a"),
-            p_pay: +$("pay").value * (($("dir").value === "me") === prod ? -1 : 1),
-          }),
-        );
-        say("Offer sent. View or manage it under Contracts & Results.");
+        const message = $("comment").value.trim();
+        const result = await db.rpc(message ? "offer_contract_with_message" : "offer_contract", {
+          p_token: token,
+          p_partner: $("to").value,
+          p_first: +$("f").value,
+          p_last: +$("l").value,
+          p_qty: +$("q").value,
+          p_treat: asProvider("g"),
+          p_trans: asProvider("a"),
+          p_pay: +$("pay").value * (($("dir").value === "me") === prod ? -1 : 1),
+          ...(message ? {p_message: message} : {}),
+        });
+        if (!dialog.isConnected) return;
+        if (message && ["PGRST202","42883"].includes(result.error?.code)) {
+          say("Offer not sent. Ask the game master to enable messages, or clear the message and retry.");
+          return;
+        }
+        must(result);
+        $("comment").value = "";
+        $("comment").oninput();
+        $("feedback").textContent = "Offer sent.";
+        say("");
+        contractPage = 1;
         await refresh();
+        if (dialog.isConnected) $("live").scrollIntoView({block:"nearest"});
       } finally {
         btn.disabled = false;
       }
     };
   }
 
-  // Show previous estimate in Contracts & Results if it exists
+  // Show previous estimate in Results if it exists
   if (start > 0 && sessionStorage.getItem(notesKey(start - 1))) {
     const note = document.createElement("p");
     note.className = "panel";
@@ -292,58 +292,132 @@ group = async function (token) {
   }
 
   const asProvider = (id) => prod ? +$(id).value : +(100 - $(id).value).toFixed(2);
-  let seen = "";
-  const paint = () => {
-    const s = JSON.stringify([g.contracts, g.history]);
-    if (s === seen) return;
-    seen = s;
-    $("live").innerHTML =
-      `<h2>Your contracts</h2>` +
-      tbl(
-        HEAD,
-        g.contracts.map((k) =>
-          row(
-            k,
-            k.status === "offered" && open
-              ? k.offered_by === g.code
-                ? `<button data-id="${k.id}">Withdraw</button>`
-                : `<button data-id="${k.id}" data-yes="1">Accept</button> <button data-id="${k.id}">Reject</button>`
-              : "",
-            g.code,
-          ),
-        ),
-      );
-    showResults(g);
+  function contractStatus(k) {
+    if (k.status === "offered") return "Pending";
+    return k.status === "agreed" ? "Agreed" : "Disagreed";
+  }
+  function actionHint(k) {
+    if (!canOffer || k.status !== "offered") return "";
+    return k.offered_by === g.code ? "<small>Awaiting partner</small>" : "<small>Your turn</small>";
+  }
+  const timeRange = k => PER[k.first_rnd] + (k.first_rnd === k.last_rnd ? "" : " to " + PER[k.last_rnd]);
+  const badge = k => `<span class="state ${contractStatus(k).toLowerCase()}">${contractStatus(k)}</span>`;
+  const pageSize = 10;
+
+  function renderContracts() {
+    const pages = Math.max(1, Math.ceil(g.contracts.length / pageSize));
+    contractPage = Math.min(contractPage, pages);
+    const end = g.contracts.length - (contractPage - 1) * pageSize;
+    const rows = g.contracts.slice(Math.max(0, end - pageSize), end).reverse().map(k => `<tr>
+      <td><b>${esc(k.producer)} → ${esc(k.receiver)}</b></td>
+      <td>${timeRange(k)}</td><td>${badge(k)}${actionHint(k)}</td>
+      <td><button class="ghost" data-contract="${esc(k.id)}" aria-haspopup="dialog">Details</button></td></tr>`).join("");
+    $("live").innerHTML = `<div class="offer-head"><h2>All contracts</h2></div>
+      <div class="scroll"><table aria-label="All contracts">
+        <thead><tr><th>Partners</th><th>Periods</th><th>Status</th><th aria-label="Details"></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="4">No contracts yet.</td></tr>'}</tbody>
+      </table></div>
+      ${pages > 1 ? `<nav class="pager" aria-label="Contract pages">
+        <button class="ghost" data-page="-1" ${contractPage===1?"disabled":""}>Previous</button>
+        <span aria-live="polite">Page ${contractPage} of ${pages}</span>
+        <button class="ghost" data-page="1" ${contractPage===pages?"disabled":""}>Next</button>
+      </nav>` : ""}`;
+  }
+
+  const dialog = $("contractDialog");
+  function showContract(k) {
+    dialog.dataset.id = k.id;
+    dialog.dataset.version = JSON.stringify(k);
+    const p = g.params, km = p.dist[k.receiver][k.producer];
+    const duration = k.last_rnd - k.first_rnd + 1;
+    const material = prod ? g.data.waste : g.partners.find(o => o.code === k.producer).waste;
+    const sender = k.offered_by === g.code ? "you" : k.offered_by;
+    const actions = k.status !== "offered" || !canOffer ? "" : k.offered_by === g.code ?
+      '<button data-response="withdraw" class="danger">Withdraw offer</button>' :
+      '<button data-response="accept">Accept</button><button data-response="reject" class="danger">Reject</button>';
+    const costRow = (title, cost, percent) => {
+      const myShare = prod ? percent : +(100-percent).toFixed(2);
+      const amount = pct => `${money(cost*pct/100)} <small>${pct}%</small>`;
+      return `<tr><td>${title}</td><td>${amount(myShare)}</td><td>${amount(+(100-myShare).toFixed(2))}</td></tr>`;
+    };
+    dialog.innerHTML = `
+      <div class="dialog-head"><h2 id="contractTitle">Contract details</h2><button class="ghost" id="dismiss" autofocus>Close</button></div>
+      <div class="pair"><b>${esc(k.producer)} → ${esc(k.receiver)}</b> ${badge(k)}</div>
+      <p>${timeRange(k)} · ${duration} period${duration===1?"":"s"} · ${km} km<br>
+      Type ${esc(material)} · ${k.qty} t per period · ${+(duration*k.qty).toFixed(2)} t total</p>
+      <div class="message"><b>Message from ${esc(sender)}</b><div>${esc(k.offer_message || "No message included.")}</div></div>
+      <h3>Costs per period</h3>
+      <div class="scroll"><table>
+        <thead><tr><th>Cost</th><th>You (${esc(g.code)})</th><th>${esc(prod?k.receiver:k.producer)}</th></tr></thead>
+        <tbody>${costRow("Treatment", k.qty*p.urc,k.treat)}${costRow("Transport", k.qty*km*p.utc,k.trans)}</tbody>
+      </table></div>
+      <p><b>Signing fee</b> · ${money(p.cc)} per team, once<br><b>One-off payment</b> · ${payText(k,g.code)}</p>
+      ${actions ? `<div class="responses">${actions}</div>` : ""}`;
+    $("dismiss").onclick = () => dialog.close();
+    dialog.querySelectorAll("[data-response]").forEach(button => {
+      button.onclick = async () => {
+        const controls = dialog.querySelectorAll("[data-response]");
+        controls.forEach(b => b.disabled = true);
+        try {
+          const result = await db.rpc("answer_contract", {
+            p_token: token, p_id: k.id, p_accept: button.dataset.response === "accept",
+          });
+          if (!dialog.isConnected) return;
+          if (dialog.dataset.id === k.id) dialog.close();
+          say("");
+          await refresh();
+          must(result);
+          if (dialog.isConnected) focusDetails(k);
+        } finally {
+          controls.forEach(b => b.disabled = false);
+        }
+      };
+    });
+    if (!dialog.open) dialog.showModal();
+  }
+  function focusDetails(k) {
+    const button = [...$("live").querySelectorAll("[data-contract]")].find(b => b.dataset.contract === k.id);
+    button?.focus({preventScroll:true});
+  }
+  $("live").onclick = event => {
+    if (event.target.dataset.page) {
+      contractPage += Number(event.target.dataset.page);
+      renderContracts();
+      $("live").scrollIntoView({block:"start"});
+      $("live").querySelector("button[data-contract]")?.focus({preventScroll:true});
+      return;
+    }
+    const k = g.contracts.find(item => item.id === event.target.dataset.contract);
+    if (k) showContract(k);
   };
-  const refresh = async () => {
-    const before = JSON.stringify([g.params, g.data]);
-    g = must(await db.rpc("get_company", { p_token: token }));
-    if (location.hash.slice(1) !== token) return;
-    if (
-      !g ||
-      g.rnd !== start ||
-      before !== JSON.stringify([g.params, g.data]) ||
-      open !== must(await db.rpc("is_round_open", { p_token: token }))
-    ) {
+
+  let latest = 0;
+  async function refresh() {
+    const request = ++latest;
+    const next = must(await db.rpc("get_company", {p_token: token}));
+    if (request !== latest || !dialog.isConnected) return;
+    const nextOpen = next && await roundState();
+    if (request !== latest || !dialog.isConnected) return;
+    if (!next || next.rnd !== start || open !== nextOpen ||
+        JSON.stringify([next.params,next.data,next.partners]) !== JSON.stringify([g.params,g.data,g.partners])) {
       clearInterval(timer);
       return route();
     }
-    paint();
-  };
-  $("live").onclick = async (e) => {
-    const id = e.target.dataset.id;
-    if (!id) return;
-    say("");
-    must(
-      await db.rpc("answer_contract", {
-        p_token: token,
-        p_id: id,
-        p_accept: !!e.target.dataset.yes,
-      }),
-    );
-    refresh();
-  };
-  paint();
+    const changed = JSON.stringify(g.contracts) !== JSON.stringify(next.contracts);
+    const historyChanged = JSON.stringify(g.history) !== JSON.stringify(next.history);
+    g = next;
+    if (changed) {
+      renderContracts();
+      if (dialog.open) {
+        const current = g.contracts.find(k => k.id === dialog.dataset.id);
+        if (!current) dialog.close();
+        else if (dialog.dataset.version !== JSON.stringify(current)) showContract(current);
+      }
+    }
+    if (historyChanged) showResults(g);
+  }
+  renderContracts();
+  showResults(g);
   timer = setInterval(refresh, 5000);
 };
 
@@ -384,6 +458,11 @@ list = async function (game) {
     document
       .querySelectorAll("#list input, #list select")
       .forEach((el) => (el.disabled = g.rnd > 0 || ks.length > 0));
+    if (g.is_open == null) {
+      $("round").innerHTML = "<h2>Round status unavailable</h2><p>Check that the games table in Supabase has an is_open column.</p>";
+      showResults(g);
+      return;
+    }
     $("round").innerHTML =
       `<h2>${g.rnd >= PER.length ? "Game finished" : g.is_open ? `Round ${roundNumber(g)} open: ${PER[g.rnd]}` : `Round ${roundNumber(g)} closed`}</h2><p><button id="close" ${g.is_open && g.rnd < 14 ? "" : "disabled"}>Close current round</button> <button id="open" ${!g.is_open && g.rnd < 14 ? "" : "disabled"}>Open new round</button></p><h3>All contracts</h3>` +
       tbl(
@@ -481,7 +560,46 @@ h1{flex-wrap:wrap}#gametag{background:#e6007a;color:#fff;padding:2px 14px;border
 .offer-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0 14px}
 button.ghost{background:#fff}
 .guide-box{margin:16px 0 0;padding:12px 14px;background:#f6f3ea;border:2px solid var(--k);border-radius:8px}
-.guide-box summary{font-size:15px}</style>`);
+.guide-box summary{font-size:15px}
+#live h2{margin-bottom:16px}
+#live td:last-child{text-align:right}
+#live button,.dialog-head button{margin:0 3px 3px 0;padding:4px 12px;font-size:14px}
+.message-label,.private-label{display:flex;margin:0}
+.message-label span,.dialog-head,.pair,.responses{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.message-label small{font-size:13px;font-variant-numeric:tabular-nums}
+textarea{display:block;box-sizing:border-box;font:inherit;width:100%;margin:4px 0 0;padding:7px 10px;border:2px solid var(--k);border-radius:4px;box-shadow:1px 2px 0 var(--k);resize:vertical;color:inherit;line-height:1.45}
+.private-label input{width:100%;margin:4px 0 0}
+#send{margin:0}
+.offer-actions{justify-content:space-between}
+.state{display:inline-block;font-size:14px;font-weight:700;padding:2px 9px;border-radius:6px;background:#ede8d9}
+.pending{background:#ffea8b}.agreed{background:#c5d9ca}.disagreed{background:#e2e3e3}
+#live small{display:block;font-weight:500;font-size:12px;margin-top:2px;line-height:1.3}
+#live button:enabled:hover,#live button:focus-visible{background:#ffd400;transform:translate(1px,1px);box-shadow:2px 2px 0 var(--k)}
+#live button:active{transform:translate(3px,3px);box-shadow:none}
+#contractDialog{width:min(535px,92vw);max-height:90dvh;overflow:auto;margin:auto;color:var(--k)}
+#contractDialog::backdrop{background:rgba(22,39,35,.54)}
+.dialog-head h2{margin:0}.pair{margin-top:16px;font-size:20px;justify-content:flex-start;gap:14px}
+#contractDialog p{margin:10px 0 14px}
+#contractDialog h3{margin:20px 0 10px}
+#contractDialog td small{display:inline;font-size:13px;margin-left:4px}
+.message{background:#f6f3ea;padding:12px 14px;border:2px solid var(--k);border-radius:8px;overflow-wrap:anywhere;white-space:pre-wrap}
+.responses{justify-content:flex-start}.responses button{margin-left:0}
+#feedback{font-size:14px;font-weight:700}
+@media(max-width:620px){
+ body:has(#g-contracts) .tabs{gap:4px;padding:8px;justify-content:space-around}
+ body:has(#g-contracts) .tabs button{font-size:14px;padding:6px 7px;margin:2px}
+ #g-contracts .panel{padding:13px}
+ #live table,#contractDialog table{font-size:13px}
+ #live :is(td,th),#contractDialog :is(td,th){padding:6px 4px}
+ #live th,#contractDialog th{font-size:10px;letter-spacing:0}
+ #live button,.state{font-size:12px;padding:4px 5px}
+ #contractDialog td small{display:block;margin-left:0}
+ .dialog-head h2{font-size:22px}
+ #contractDialog p{font-size:14px}
+ .message-label span{font-size:13px}
+}
+#live .pager{display:flex;align-items:center;justify-content:center;gap:12px;font-size:14px;margin-top:12px}
+</style>`);
 
 function sidebar(items, current, onPick) {
   $("tabs")?.remove();
@@ -683,11 +801,7 @@ master = async function () {
   await baseMaster();
   const form = $("setup");
   if (!form) return;
-  form.previousElementSibling.textContent = "Create game";
-  const gamesQuery = fields => db.from("games").select(fields).order("created_at", { ascending: false });
-  const result = await gamesQuery("id,name,rnd,is_open,created_at");
-  // Early schemas have no is_open column. Keep their game collection accessible.
-  gameList = must(result.error?.code === "42703" ? await gamesQuery("id,name,rnd,created_at") : result);
+  // The initial games query in index.html already includes round state.
   if (!form.isConnected) return;
   const pick = $("pick");
   if (pick) {
@@ -735,7 +849,14 @@ const go = () => {
   clearInterval(timer);
   $("tabs")?.remove();
   setTitle();
-  baseRoute();
+  if (!db) return;
+  Promise.resolve(baseRoute()).catch(error => {
+    const message = error?.message || "Connection failed. Please retry.";
+    if ($("starting")) {
+      say("");
+      startupError("Could not load the game. " + message);
+    } else say(message);
+  });
 };
 onhashchange = go;
 go();
