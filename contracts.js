@@ -86,7 +86,7 @@ function work(g, index) {
 
 function showResults(g) {
   if (!g.code) {
-    $("scores").innerHTML = `<h2>Results: all groups</h2>` + board(g.history) + ranking(g.history);
+    $("scores").innerHTML = `<h2>Results: All groups</h2>` + board(g.history) + ranking(g.history);
     return;
   }
   const render = (i, open) => {
