@@ -423,6 +423,46 @@ textarea{display:block;box-sizing:border-box;font:inherit;width:100%;margin:4px 
 }
 
     </style>
+  <style>
+/* Group and game master results */
+#scores .reshead{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+#scores h2,#scores .measures h3{margin:0}
+#scores .switch button{margin:0 3px 3px 0;font-size:15px}
+#scores small{font-size:14px;font-weight:500;display:inline}
+.measures{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #cad7cf;padding:16px 0;gap:18px}
+.measures>div+div{padding-left:22px;border-left:2px solid #cad7cf}
+.measures h3{font-size:18px}
+.readout{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;font-weight:700;font-size:15px}
+.readout strong{font-size:36px;letter-spacing:-.04em}
+.explain,.axisnote{font-size:14px}
+.trend{position:relative;padding-bottom:38px}
+.trend svg{display:block;width:100%;fill:var(--k)}
+#scores .trend button{position:absolute;top:0;bottom:0;transform:translateX(-50%);width:15%;border:none;box-shadow:none;background:none;display:flex;justify-content:center;align-items:end;padding:0;margin:0}
+#scores .trend button:last-child,#scores .trend button:first-of-type{width:36px}
+.trend span{font-weight:bold;font-size:15px;border:2px solid transparent;padding:2px 8px;border-radius:6px}
+.trend button:is(:hover,[aria-pressed=true],:focus-visible) span{background:#ffd400;border-color:var(--k)}
+.axisnote{text-align:center;margin-top:8px}
+.breakdown details{border-top:1px solid #cad7cf;padding-top:12px}
+.breakdown p{margin:10px 0}
+.breakdown h2{font-size:22px}
+@media(max-width:640px){
+.measures{gap:9px}.measures>div+div{padding-left:10px}.measures h3{font-size:clamp(12px,3.8vw,16px)}.readout strong{font-size:28px}.readout,.explain{font-size:13px}.explain{margin-top:7px}
+#scores .reshead{margin-bottom:10px;gap:4px}
+#scores .switch button{font-size:13px}
+}
+
+.trend-scroll{overflow-x:auto}
+#scores .score-picker{display:flex;align-items:center;gap:8px;flex-direction:row;margin:0;font-size:15px;max-width:100%}
+#scoreGroup{min-width:0;font-size:15px}
+.ranks .chosen td{background:#fff2bc;font-weight:700}
+.ranks h3{margin:18px 0 8px}
+@media(max-width:640px){
+ #scores .panel{padding:13px}
+ #scores .ranks :is(th,td){font-size:12px;padding:7px 4px;letter-spacing:0}
+ #scores .reshead{flex-wrap:wrap}
+ #scores .trend span{padding:2px 6px}
+}
+</style>
   </head>
   <body>
     <h1>
@@ -493,6 +533,6 @@ textarea{display:block;box-sizing:border-box;font:inherit;width:100%;margin:4px 
     </script>
     <script src="supabase.js"></script>
     <script src="config.js"></script>
-    <script src="contracts.js?v=rounds-6"></script>
+    <script src="contracts.js?v=results-7"></script>
   </body>
 </html>

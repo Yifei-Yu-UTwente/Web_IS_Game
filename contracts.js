@@ -75,93 +75,162 @@ const payText = (k, me) => {
   return from === me ? `You pay ${amount}` : `${k.pay > 0 ? "Receiver" : "Provider"} pays you ${amount}`;
 };
 const money = (x) => "€" + Number(x).toFixed(2);
-const COLORS = ["#0057ff", "#e6007a", "#00875a", "#e85d00", "#7b2ff7", "#008ea8", "#c4001a", "#8a6d00"];
 const order = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 
-// Results and scoring displays
-function chart(history, codes, all, i, title) {
-  const n = history.length, end = PER.length;
-  const series = codes.map((c) => {
-    const past = history.map((h) => h[c]?.[i] || 0), now = past[n - 1];
-    // Projection: the latest period's performance repeats until the final period
-    let last = now * n - (n > 1 ? past[n - 2] * (n - 1) : 0);
-    last = Math.min(1, i ? last : Math.max(0, last));
-    const future = [];
-    for (let t = n + 1; t <= end; t++) future.push((now * n + last * (t - n)) / t);
-    return { c, past, future, color: COLORS[all.indexOf(c) % 8] };
-  });
-  const vals = series.flatMap((a) => a.past.concat(a.future));
-  const lo = Math.floor(Math.min(0, ...vals) * 4) / 4, hi = Math.ceil(Math.max(1, ...vals) * 4) / 4;
-  const X = (t) => 60 + ((t - 1) * 580) / (end - 1), Y = (v) => 260 - ((v - lo) * 240) / (hi - lo);
-  let svg = `<svg viewBox="0 0 660 310" width="100%" font-size="12" role="img" aria-label="${title} score per period">`;
-  for (let k = 0; k <= 4; k++) {
-    const v = lo + ((hi - lo) * k) / 4;
-    svg += `<path d="M60 ${Y(v)}H640" stroke="#d6ded9"/><text x="52" y="${Y(v) + 4}" text-anchor="end">${Math.round(v * 100)}%</text>`;
+// Results use the cumulative scores saved at each close. The fourth item
+// contains the single-round figures and is private to the group and master.
+function meanScores(round) {
+  const values = Object.values(round);
+  return [0,1].map(j => values.reduce((total,row) => total + row[j], 0) / values.length);
+}
+
+function ranking(round, selected) {
+  const score = c => round[c][0] + round[c][1];
+  return [["WP","Waste providers"],["WR","Waste receivers"]].map(([prefix,title]) => {
+    const codes = Object.keys(round).filter(c => c.startsWith(prefix)).sort((a,b) => score(b)-score(a) || order(a,b));
+    if (!codes.length) return "";
+    return `<h3>${title}</h3>` + tbl(["Rank","Group","Environmental","Economic"], codes.map((c,i) =>
+      `<tr class="${c===selected?'chosen':''}"><td>${i+1}</td><td>${esc(c)}</td><td>${pc(round[c][0])}</td><td>${pc(round[c][1])}</td></tr>`));
+  }).join("");
+}
+
+const scoreColors = ["#00764e","#0057df"];
+function scoreChart(entries, selected) {
+  const n = entries.length;
+  const width = Math.max(320, Math.min(880, window.innerWidth-72), 70+38*(n-1));
+  const height = width < 600 ? 175 : 205;
+  const values = entries.flatMap(row => row.slice(0,2));
+  // Include zero and allow for losses or scores above 100%.
+  const low = Math.min(0,...values), high = Math.max(.1,...values);
+  const step = Math.ceil((high-low)*5)/20;
+  const bottom = Math.floor(low/step), top = Math.ceil(high/step);
+  const left = width<600 ? 49 : 62, right = width-20;
+  const x = i => n===1 ? (left+right)/2 : left+(right-left)*i/(n-1);
+  const y = v => height-10-(height-24)*(v/step-bottom)/(top-bottom);
+  let svg = `<svg viewBox="0 0 ${width} ${height}" aria-hidden="true">`;
+  for (let k=bottom;k<=top;k++) {
+    const pos = y(k*step);
+    svg += `<path d="M${left} ${pos}H${right}" stroke="${k?'#cfdad3':'#82948d'}"/>
+      <text x="${left-7}" y="${pos+4}" text-anchor="end" font-size="${width<600?11:14}">${Math.round(k*step*100)}%</text>`;
   }
-  for (let t = 1; t <= end; t++) svg += `<text x="${X(t)}" y="278" text-anchor="middle">${t}</text>`;
-  svg += `<path d="M60 20V260H640" fill="none" stroke="#293c38" stroke-width="2"/><text x="350" y="300" text-anchor="middle">Period</text>`;
-  for (const { c, past, future, color } of series) {
-    const pts = past.map((v, k) => X(k + 1) + "," + Y(v));
-    svg += `<polyline fill="none" stroke="${color}" stroke-width="3" points="${pts.join(" ")}"/>`;
-    if (future.length) svg += `<polyline fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="6 6" points="${[pts[n - 1], ...future.map((v, k) => X(n + 1 + k) + "," + Y(v))].join(" ")}"/>`;
-    past.forEach((v, k) => {
-      const tip = `<title>${fullName(c)}, period ${k + 1}: ${pc(v)}</title>`;
-      svg += c.startsWith("WP")
-        ? `<circle cx="${X(k + 1)}" cy="${Y(v)}" r="5" fill="${color}">${tip}</circle>`
-        : `<rect x="${X(k + 1) - 5}" y="${Y(v) - 5}" width="10" height="10" fill="${color}">${tip}</rect>`;
+  svg += `<path d="M${x(selected)} 6V${height-10}" stroke="#253833" stroke-dasharray="4 4" stroke-width="1.5"/>`;
+  scoreColors.forEach((color,j) => {
+    const points = entries.map((row,i) => x(i)+","+y(row[j])).join(" ");
+    svg += `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="3.5"/>
+      <g fill="${color}" stroke="white" stroke-width="1.6">`;
+    entries.forEach((row,i) => {
+      const r = (i===selected?8:5) * (j && Math.abs(y(row[0])-y(row[1]))<3 ? .6 : 1);
+      svg += j ? `<rect x="${x(i)-r}" y="${y(row[j])-r}" width="${2*r}" height="${2*r}" rx="1"/>`
+        : `<circle cx="${x(i)}" cy="${y(row[j])}" r="${r}"/>`;
     });
-  }
-  const key = series.map((a) => `<span class="key" style="color:${a.color}"><b>${a.c.startsWith("WP") ? "●" : "■"} ${fullName(a.c)}</b> ${pc(a.past[n - 1])}</span>`).join(" ");
-  return `<section class="panel"><h3>${title} score</h3><p>${key}</p><div class="scroll">${svg}</svg></div></section>`;
+    svg += "</g>";
+  });
+  const targets = entries.map((row,i) => `<button data-index="${i}" aria-pressed="${selected===i}"
+    aria-label="Round ${i+1}, environmental ${pc(row[0])}, economic ${pc(row[1])}"
+    style="left:${100*x(i)/width}%;width:${i===0||i===n-1?36:Math.min(100,(right-left)/(n-1))}px"><span>${i+1}</span></button>`).join("");
+  return `<div class="trend-scroll"><div class="trend" style="min-width:${70+38*(n-1)}px">${svg}</svg>${targets}</div></div>
+    <div class="axisnote">${n===1?'Round 1':'Select a round to see its results'}</div>`;
 }
 
-function board(history, only) {
-  if (!history.length) return `<section class="panel">Scores appear after the first period closes.</section>`;
-  const all = Object.keys(history.at(-1)).sort(order), codes = only ? [only] : all;
-  return `<p>Solid lines show cumulative scores. Dashed lines assume the latest period’s performance continues.</p>` +
-    ["Environmental", "Economic"].map((t, i) => chart(history, codes, all, i, t)).join("");
+function scoreMetric(j, title, description, current, previous) {
+  const diff = previous ? +(100*(current[j]-previous[j])).toFixed(1) : 0;
+  const change = !previous ? "First round" : !diff ? "No change" :
+    (diff>0?"↑ +":"↓ −")+Math.abs(diff).toFixed(1)+" points";
+  return `<div><h3 style="color:${scoreColors[j]}">${j?'■':'●'} ${title}</h3>
+    <div class="readout"><strong>${pc(current[j])}</strong> <span>${change}</span></div>
+    <div class="explain">${description}</div></div>`;
 }
 
-function ranking(history) {
-  if (!history.length) return "";
-  const h = history.at(-1), score = (c) => h[c][0] + h[c][1];
-  return [["WP", "Waste Providers"], ["WR", "Waste Receivers"]].map(([p, title]) =>
-    `<h3>${title}: ranking</h3>` + tbl(["Rank", "Group", "Environmental", "Economic"],
-      Object.keys(h).filter((c) => c.startsWith(p)).sort((a, b) => score(b) - score(a))
-        .map((c, k) => `<tr><td>${k + 1}<td>${c}<td>${pc(h[c][0])}<td>${pc(h[c][1])}</tr>`))).join("");
-}
-
-function work(g, index) {
-  const entry = g.history[index]?.[g.code], a = entry?.[3];
+function roundBreakdown(entries, i, code, capacity, expanded) {
+  const a=entries[i][3], b=entries[i-1]?.[3], wp=code.startsWith("WP");
   if (!a) return "";
-  const payment = a.transfer < 0 ? " − payment received " + money(-a.transfer)
-    : a.transfer > 0 ? " + payment made " + money(a.transfer) : "";
-  const savings = a.base - a.actual;
-  return `<details class="panel"><summary>Check your work</summary>
- <label>Period<select id="period">${g.history.map((_, i) => `<option value="${i}" ${i === index ? "selected" : ""}>${i + 1} · ${PER[i]}</option>`).join("")}</select></label>
- <p>Period ${index + 1} only · ${esc(entry[2])} · Environmental ${pc(a.used / req(g.data))} · Economic ${pc(1 - a.actual / a.base)}</p>
- <p>${g.role === "producer" ? "Disposal" : "Purchases"} ${money(a.remaining)} + treatment ${money(a.treatment)} + transport ${money(a.freight)} + fees ${money(a.fees)}${payment} = ${money(a.actual)}.</p>
- <b>Usual cost ${money(a.base)} · ${savings < 0 ? "Extra cost" : "Savings"} ${money(Math.abs(savings))}</b></details>`;
+  const euro = v => "€"+Number(v).toLocaleString("en-IE",{maximumFractionDigits:2});
+  const net = a.base-a.actual;
+  const cents = v => Math.round(v*100)/100;
+  const change = v => v===0 ? "stayed the same" : (v>0?"rose":"fell")+" by "+euro(Math.abs(v));
+  let explanation = "";
+  if (b) {
+    const delta = +(a.used-b.used).toFixed(4);
+    const volume = !delta ? "was unchanged" : (delta>0?"rose":"fell")+" by "+Math.abs(delta)+" t";
+    const contractChange = cents((a.actual-a.remaining)-(b.actual-b.remaining));
+    explanation = `<p>Compared with round ${i}, ${wp?'waste diverted':'input replaced'} ${volume}.
+      ${wp?'Disposal':'Purchase'} costs ${change(cents(a.remaining-b.remaining))} and net contract costs ${change(contractChange)}.
+      Savings ${change(cents(net-(b.base-b.actual)))}.</p>`;
+  }
+  const transfer = a.transfer ? (a.transfer>0?" + payment made ":" − payment received ")+euro(Math.abs(a.transfer)) : "";
+  return `<section class="panel breakdown"><h2>Round ${i+1} only <small>· ${PER[i]} · ${esc(code)}</small></h2>
+    <p><b>${a.used} t ${wp?'of waste diverted':'of input replaced'} · ${euro(Math.abs(net))} ${net<0?'extra cost':'saved'}</b></p>
+    ${explanation}
+    <details ${expanded?"open":""}><summary>How the scores are calculated</summary>
+      ${capacity?`<p>Round ${i+1} environmental score = ${a.used} t ÷ ${capacity} t = ${pc(a.used/capacity)}.</p>`:""}
+      <p>${wp?'Disposal':'Purchases'} ${euro(a.remaining)} + treatment ${euro(a.treatment)} + transport ${euro(a.freight)} + signing fees ${euro(a.fees)}${transfer} = ${euro(a.actual)}.</p>
+      <p>Round ${i+1} economic score = (${euro(a.base)} − ${euro(a.actual)}) ÷ ${euro(a.base)} = ${pc(net/a.base)}.</p>
+      <p>The chart uses total tonnes and costs from round 1 through round ${i+1}. Changes are in percentage points.</p>
+    </details></section>`;
 }
 
-function showResults(g) {
-  if (!g.code) {
-    $("scores").innerHTML = `<h2>Results: All groups</h2>` + board(g.history) + ranking(g.history);
+function revealScoreRound() {
+  const box = $("scores")?.querySelector(".trend-scroll");
+  const button = box?.querySelector('[aria-pressed="true"]');
+  if (button && box.clientWidth) box.scrollLeft = button.offsetLeft-box.clientWidth/2;
+}
+
+function showResults(g, companies=[]) {
+  const root=$("scores"), history=g.history || [], master=!g.code;
+  const last=history.length-1;
+  if (!history.length) {
+    root.innerHTML='<h2>Results</h2><section class="panel">Scores will appear when round 1 closes.</section>';
     return;
   }
-  const render = (i, open) => {
-    const mine = groupTab === "mine";
-    $("scores").innerHTML = `<h2>${mine ? "My scores" : "All groups"}</h2><p class="switch"><button type="button" data-view="mine" aria-pressed="${mine}">My scores</button> <button type="button" data-view="all" aria-pressed="${!mine}">All groups</button></p>` +
-      (mine ? board(g.history, g.code) + work(g, i) : board(g.history) + ranking(g.history));
-    if (open) $("scores").querySelector("details").open = true;
+  const codes=Object.keys(history[last]).sort(order);
+  let selected=Math.min(last,Number(root.dataset.round ?? last));
+  let compare=codes.includes(root.dataset.compare) ? root.dataset.compare : "";
+  function render() {
+    const all=master || groupTab==="all";
+    const code=all ? compare : g.code;
+    const entries=history.map(round => code ? round[code] : meanScores(round));
+    const previous=entries[selected-1], current=entries[selected], r=selected+1;
+    const expanded=root.querySelector("details")?.open;
+    const data=master ? companies.find(c=>c.code===code)?.data : code===g.code ? g.data : null;
+    const heading=master?"Results":all?"All groups":"My scores";
+    const tabs=master?"":`<div class="switch"><button data-scope="mine" aria-pressed="${!all}">My scores</button>
+       <button data-scope="all" aria-pressed="${all}">All groups</button></div>`;
+    const picker=all?`<label class="score-picker">Show
+      <select id="scoreGroup"><option value="">All groups · average</option>
+      ${codes.map(c=>`<option value="${esc(c)}" ${code===c?'selected':''}>${esc(fullName(c))}</option>`).join("")}</select></label>`:"";
+    const env=!code?"Average share of waste diverted or input replaced":code.startsWith("WP")?"Share of waste diverted from disposal":"Share of input replaced by waste";
+    root.innerHTML=`<div class="reshead"><h2>${heading}</h2>${tabs}${picker}</div>
+      <section class="panel trends">
+        <div class="reshead"><b>Cumulative scores after round ${r}</b><small>${selected?'Change since round '+selected:'First completed round'}</small></div>
+        <div class="measures" aria-live="polite">
+          ${scoreMetric(0,"Environmental",env,current,previous)}
+          ${scoreMetric(1,"Economic",code?"Savings as a share of costs without contracts":"Average savings as a share of costs without contracts",current,previous)}
+        </div>
+        ${scoreChart(entries,selected)}
+      </section>
+      ${code ? roundBreakdown(entries,selected,code,data?req(data):null,expanded) : ""}
+      ${all?`<section class="panel ranks"><h2>Rankings after round ${r}</h2><small>Ranked by the sum of both cumulative scores.</small>${ranking(history[selected],code)}</section>`:""}`;
+    revealScoreRound();
+  }
+  root.onchange=e=>{
+    if(e.target.id!=="scoreGroup") return;
+    root.dataset.compare=compare=e.target.value;
+    render();
+    $("scoreGroup").focus({preventScroll:true});
   };
-  render(g.history.length - 1);
-  $("scores").onchange = (e) => render(+e.target.value, true);
-  $("scores").onclick = (e) => {
-    if (!e.target.dataset.view) return;
-    groupTab = e.target.dataset.view;
-    render(g.history.length - 1);
+  root.onclick=e=>{
+    const button=e.target.closest('button');
+    if(!button) return;
+    if(button.dataset.index!==undefined) {
+      selected=Number(button.dataset.index);
+      if(selected===last) delete root.dataset.round;
+      else root.dataset.round=selected;
+    } else if(button.dataset.scope) groupTab=button.dataset.scope;
+    else return;
+    render();
+    if(e.detail===0) root.querySelector(button.dataset.scope?'[data-scope][aria-pressed=true]':'[data-index][aria-pressed=true]').focus({preventScroll:true});
   };
+  render();
 }
 
 // Shared contract table and details
@@ -357,6 +426,7 @@ async function group(token) {
 
   sidebar([["overview","Overview"],["contracts","Contracts"],["results","Results"]],groupDashTab,id=>{
     groupDashTab=id;
+    if(id==="results") requestAnimationFrame(revealScoreRound);
     for(const page of ["overview","contracts","results"]) $("g-"+page).hidden = page!==id;
     say("");
   });
@@ -799,7 +869,7 @@ async function renderManageGame(game) {
       "<h2>Round status unavailable</h2><p>Check that the games table in Supabase has an is_open column.</p>" :
       `<h2>${g.rnd >= PER.length ? "Game finished" : g.is_open ? `Round ${roundNumber(g)} open: ${PER[g.rnd]}` : `Round ${roundNumber(g)} closed`}</h2><p><button id="close" aria-haspopup="dialog" ${g.is_open && g.rnd < 14 ? "" : "disabled"}>Close current round</button> <button id="open" aria-haspopup="dialog" ${!g.is_open && g.rnd < 14 ? "" : "disabled"}>Open new round</button></p>`;
     display();
-    showResults(g);
+    showResults(g, companies);
   }
   await paint();
   if (active()) timer = setInterval(async () => {
@@ -1023,6 +1093,7 @@ let tab = "list", groupTab = "mine", gameList = [];
 const TABS = [["new", "Create game"], ["list", "Setup game"], ["round", "Manage game"], ["scores", "Results"]];
 
 function showTab() {
+  if(tab==="scores") requestAnimationFrame(revealScoreRound);
   const form = $("setup");
   if (!form || !$("tabs")) return;
   form.previousElementSibling.hidden = form.hidden = tab !== "new";
