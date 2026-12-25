@@ -79,68 +79,6 @@ const order = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 
 // Results use the cumulative scores saved at each close. The fourth item
 // contains the single-round figures and is private to the group and master.
-function meanScores(round) {
-  const values = Object.values(round);
-  return [0,1].map(j => values.reduce((total,row) => total + row[j], 0) / values.length);
-}
-
-function ranking(round, selected) {
-  const score = c => round[c][0] + round[c][1];
-  return [["WP","Waste providers"],["WR","Waste receivers"]].map(([prefix,title]) => {
-    const codes = Object.keys(round).filter(c => c.startsWith(prefix)).sort((a,b) => score(b)-score(a) || order(a,b));
-    if (!codes.length) return "";
-    return `<h3>${title}</h3>` + tbl(["Rank","Group","Environmental","Economic"], codes.map((c,i) =>
-      `<tr class="${c===selected?'chosen':''}"><td>${i+1}</td><td>${esc(c)}</td><td>${pc(round[c][0])}</td><td>${pc(round[c][1])}</td></tr>`));
-  }).join("");
-}
-
-const scoreColors = ["#00764e","#0057df"];
-function scoreChart(entries, selected) {
-  const n = entries.length;
-  const width = Math.max(320, Math.min(880, window.innerWidth-72), 70+38*(n-1));
-  const height = width < 600 ? 175 : 205;
-  const values = entries.flatMap(row => row.slice(0,2));
-  // Include zero and allow for losses or scores above 100%.
-  const low = Math.min(0,...values), high = Math.max(.1,...values);
-  const step = Math.ceil((high-low)*5)/20;
-  const bottom = Math.floor(low/step), top = Math.ceil(high/step);
-  const left = width<600 ? 49 : 62, right = width-20;
-  const x = i => n===1 ? (left+right)/2 : left+(right-left)*i/(n-1);
-  const y = v => height-10-(height-24)*(v/step-bottom)/(top-bottom);
-  let svg = `<svg viewBox="0 0 ${width} ${height}" aria-hidden="true">`;
-  for (let k=bottom;k<=top;k++) {
-    const pos = y(k*step);
-    svg += `<path d="M${left} ${pos}H${right}" stroke="${k?'#cfdad3':'#82948d'}"/>
-      <text x="${left-7}" y="${pos+4}" text-anchor="end" font-size="${width<600?11:14}">${Math.round(k*step*100)}%</text>`;
-  }
-  svg += `<path d="M${x(selected)} 6V${height-10}" stroke="#253833" stroke-dasharray="4 4" stroke-width="1.5"/>`;
-  scoreColors.forEach((color,j) => {
-    const points = entries.map((row,i) => x(i)+","+y(row[j])).join(" ");
-    svg += `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="3.5"/>
-      <g fill="${color}" stroke="white" stroke-width="1.6">`;
-    entries.forEach((row,i) => {
-      const r = (i===selected?8:5) * (j && Math.abs(y(row[0])-y(row[1]))<3 ? .6 : 1);
-      svg += j ? `<rect x="${x(i)-r}" y="${y(row[j])-r}" width="${2*r}" height="${2*r}" rx="1"/>`
-        : `<circle cx="${x(i)}" cy="${y(row[j])}" r="${r}"/>`;
-    });
-    svg += "</g>";
-  });
-  const targets = entries.map((row,i) => `<button data-index="${i}" aria-pressed="${selected===i}"
-    aria-label="Round ${i+1}, environmental ${pc(row[0])}, economic ${pc(row[1])}"
-    style="left:${100*x(i)/width}%;width:${i===0||i===n-1?36:Math.min(100,(right-left)/(n-1))}px"><span>${i+1}</span></button>`).join("");
-  return `<div class="trend-scroll"><div class="trend" style="min-width:${70+38*(n-1)}px">${svg}</svg>${targets}</div></div>
-    <div class="axisnote">${n===1?'Round 1':'Select a round to see its results'}</div>`;
-}
-
-function scoreMetric(j, title, description, current, previous) {
-  const diff = previous ? +(100*(current[j]-previous[j])).toFixed(1) : 0;
-  const change = !previous ? "First round" : !diff ? "No change" :
-    (diff>0?"↑ +":"↓ −")+Math.abs(diff).toFixed(1)+" points";
-  return `<div><h3 style="color:${scoreColors[j]}">${j?'■':'●'} ${title}</h3>
-    <div class="readout"><strong>${pc(current[j])}</strong> <span>${change}</span></div>
-    <div class="explain">${description}</div></div>`;
-}
-
 function roundBreakdown(entries, i, code, capacity, expanded) {
   const a=entries[i][3], b=entries[i-1]?.[3], wp=code.startsWith("WP");
   if (!a) return "";
@@ -170,65 +108,180 @@ function roundBreakdown(entries, i, code, capacity, expanded) {
 }
 
 function revealScoreRound() {
-  const box = $("scores")?.querySelector(".trend-scroll");
-  const button = box?.querySelector('[aria-pressed="true"]');
-  if (button && box.clientWidth) box.scrollLeft = button.offsetLeft-box.clientWidth/2;
+  const root = $("scores");
+  if (!root) return;
+  for (const box of root.querySelectorAll(".chart-scroll, .report .scroll")) {
+    const target = box.querySelector('th.activecol, [data-r][aria-pressed=true]');
+    if (!target || !box.clientWidth) continue;
+    const rect = target.getBoundingClientRect(), frame = box.getBoundingClientRect();
+    const sticky = box.querySelector("th.metric")?.getBoundingClientRect().right ?? frame.left;
+    if (rect.right > frame.right-10 || rect.left < sticky)
+      box.scrollLeft += rect.right - frame.right + 10;
+  }
 }
 
-function showResults(g, companies=[]) {
-  const root=$("scores"), history=g.history || [], master=!g.code;
-  const last=history.length-1;
-  if (!history.length) {
-    root.innerHTML='<h2>Results</h2><section class="panel">Scores will appear when round 1 closes.</section>';
+// The chart and rankings always use the saved cumulative percentages.
+// The master's optional per-round table uses each company's actual capacity.
+function showResults(g, companies = []) {
+  const root = $("scores"), hist = g.history || [], master = !g.code;
+  const last = hist.length-1;
+  if (!hist.length) {
+    root.innerHTML = '<h2>Results</h2><section class="panel">Scores will appear when round 1 closes.</section>';
     return;
   }
-  const codes=Object.keys(history[last]).sort(order);
-  let selected=Math.min(last,Number(root.dataset.round ?? last));
-  let compare=codes.includes(root.dataset.compare) ? root.dataset.compare : "";
+  const groups = Object.keys(hist[last]).sort(order);
+  const capacities = new Map(companies.map(c => [c.code, req(c.data)]));
+  const colors = ["#0057df","#008260","#7433b3","#916300","#bd0064","#b64b00","#007585","#ac2c33"];
+  const palette = new Map(groups.map(c => {
+    const n = Number(c.slice(2))-1;
+    const i = n + (c.startsWith("WR") ? 4 : 0);
+    return [c, n<4 ? colors[i] : `hsl(${(137.508*n+(c.startsWith("WP")?0:70))%360} 68% 37%)`];
+  }));
+  let selected = Math.min(last, Number(root.dataset.round ?? last));
+  let all = master || groupTab==="all";
+  let cumulative = root.dataset.mode!=="single";
+  let focus = root.dataset.focus || "";
+
+  function team(c, legend=false) {
+    const symbol = c.startsWith("WP") ? "●" : "■";
+    return `<button data-team="${esc(c)}" aria-pressed="${focus===c}" title="Highlight ${esc(fullName(c))}">
+      <span style="color:${palette.get(c)}">${symbol}</span> ${esc(c)}${legend && c===g.code?" (you)":""}</button>`;
+  }
+
+  function chart(j,codes) {
+    const values = hist.flatMap(h => codes.map(c => h[c][j]*100));
+    const min = Math.min(0,...values), max = Math.max(10,...values);
+    const step = Math.ceil((max-min)/20)*5;
+    const low = Math.floor(min/step)*step, high = Math.ceil(max/step)*step;
+    const L = 49 + Math.max(0,String(low).length-3,String(high).length-3)*9;
+    const W = Math.max(420,L+25+last*38), R=W-25, H=232;
+    const x = i => last ? L+(R-L)*i/last : (L+R)/2;
+    const y = v => H-12-(H-28)*(100*v-low)/(high-low);
+    let lines="";
+    for (let n=low; n<=high; n+=step) {
+      const z=y(n/100);
+      lines+=`<path d="M${L} ${z}H${R}" stroke="${n?'#d7e1dc':'#8ca098'}"/>
+        <text x="${L-9}" y="${z+5}" font-size="14" text-anchor="end">${n}%</text>`;
+    }
+    lines+=`<path d="M${x(selected)} 7V${H-12}" stroke="#39504a" stroke-dasharray="4 4" stroke-width="1.5"/>`;
+    for (const c of codes) {
+      const color=all?palette.get(c):j?"#0057df":"#00764e";
+      const points=hist.map((h,i)=>x(i)+","+y(h[c][j])).join(" ");
+      lines+=`<g data-line="${esc(c)}" stroke="${color}" fill="${color}">
+        <polyline fill="none" stroke-width="3.3" stroke-linejoin="round" points="${points}"/>`;
+      hist.forEach((h,i)=>{
+        const a=x(i), b=y(h[c][j]), r=i===selected?7:4.7;
+        lines+=`<g stroke="white" stroke-width="1.4">${c.startsWith("WP")?
+          `<circle cx="${a}" cy="${b}" r="${r}"/>`:
+          `<rect x="${a-r}" y="${b-r}" width="${2*r}" height="${2*r}" rx="1"/>`}</g>`;
+      });
+      lines+="</g>";
+    }
+    const value=hist[selected][g.code]?.[j];
+    const diff=selected&&!all?+((value-hist[selected-1][g.code][j])*100).toFixed(1):0;
+    const change=!selected?"First round":!diff?"No change":(diff>0?"↑ +":"↓ −")+Math.abs(diff)+" points since round "+selected;
+    const buttons=hist.map((h,i)=>{
+      const label=codes.map(c=>esc(c)+" "+pc(h[c][j])).join(", ");
+      return `<button data-r="${i}" aria-label="Round ${i+1}. ${label}" title="${label}" aria-pressed="${i===selected}"
+        style="left:${100*x(i)/W}%;width:${Math.min(11,100*(R-L)/W/Math.max(1,last))}%"><span>${i+1}</span></button>`;
+    }).join("");
+    return `<div class="plot"><h3>${j?"Economic score":"Environmental score"}</h3>
+      <div class="sub">${j?"Savings compared with costs without contracts":"Share of waste diverted or input replaced"}</div>
+      ${all?"":`<div class="myvalue"><strong style="color:${j?'#0057df':'#00764e'}">${pc(value)}</strong> ${change}</div>`}
+      <div class="chart-scroll"><div class="lines" style="min-width:${L+25+last*36}px">
+      <svg viewBox="0 0 ${W} ${H}" aria-hidden="true">${lines}</svg>${buttons}</div></div></div>`;
+  }
+
+  function tableScore(row,c,j) {
+    if (cumulative) return pc(row[j]);
+    const a=row[3], capacity=capacities.get(c);
+    if (!a || (j ? !a.base : !capacity)) return "—";
+    return pc(j ? 1-a.actual/a.base : a.used/capacity);
+  }
+
+  function report() {
+    const columns=hist.map((_,i)=>`<th scope="col" class="${i===selected?'activecol':''}">Round ${i+1}</th>`).join("");
+    const rows=groups.map(c=>[0,1].map(j=>`<tr>
+      ${j?"":`<td class="code" rowspan="2" data-row="${esc(c)}">${team(c)}</td>`}
+      <td class="metric">${j?"Economic":"Environmental"}</td>
+      ${hist.map((snap,i)=>`<td class="${i===selected?'activecol':''}">${tableScore(snap[c],c,j)}</td>`).join("")}</tr>`).join("")).join("");
+    return `<section class="panel report"><div class="reshead"><h2>Scores by round</h2>
+      <div class="switch"><button data-mode="total" aria-pressed="${cumulative}">Cumulative</button>
+      <button data-mode="single" aria-pressed="${!cumulative}">Round only</button></div></div>
+      <small>${cumulative?"Each column shows the scores up to the end of that round.":"Each column shows that round alone. The charts and rankings stay cumulative."}</small>
+      <div class="scroll" tabindex="0" role="region" aria-label="Scores by round"><table>
+      <thead><tr><th class="code" scope="col">Group</th><th class="metric" scope="col">Score</th>${columns}</tr></thead>
+      <tbody>${rows}</tbody></table></div></section>`;
+  }
+
+  function rankings() {
+    const h=hist[selected], total=c=>h[c][0]+h[c][1];
+    const tables=[["WP","Waste providers"],["WR","Waste receivers"]].map(([prefix,title])=>{
+      const list=groups.filter(c=>c.startsWith(prefix)).sort((a,b)=>total(b)-total(a) || order(a,b));
+      const rows=list.map((c,k)=>`<tr data-row="${esc(c)}"><td>${k+1}</td><td>${team(c)}</td>
+        <td>${pc(h[c][0])}</td><td>${pc(h[c][1])}</td></tr>`);
+      return `<div><h3>${title}</h3>${tbl(["Rank","Group","Environmental","Economic"],rows)}</div>`;
+    });
+    return `<section class="panel rankbox"><h2>Rankings after round ${selected+1}</h2>
+      <small>Ranked by the sum of both scores.</small><div class="twoplots">${tables.join("")}</div></section>`;
+  }
+
+  function highlight() {
+    root.querySelectorAll("[data-line]").forEach(line=>{
+      line.style.opacity=!focus || line.dataset.line===focus?1:.22;
+      if (line.dataset.line===focus) line.parentNode.append(line);
+    });
+    root.querySelectorAll("[data-team]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.team===focus)));
+    root.querySelectorAll("[data-row]").forEach(row=>row.classList.toggle("picked",row.dataset.row===focus));
+  }
+
   function render() {
-    const all=master || groupTab==="all";
-    const code=all ? compare : g.code;
-    const entries=history.map(round => code ? round[code] : meanScores(round));
-    const previous=entries[selected-1], current=entries[selected], r=selected+1;
-    const expanded=root.querySelector("details")?.open;
-    const data=master ? companies.find(c=>c.code===code)?.data : code===g.code ? g.data : null;
-    const heading=master?"Results":all?"All groups":"My scores";
-    const tabs=master?"":`<div class="switch"><button data-scope="mine" aria-pressed="${!all}">My scores</button>
-       <button data-scope="all" aria-pressed="${all}">All groups</button></div>`;
-    const picker=all?`<label class="score-picker">Show
-      <select id="scoreGroup"><option value="">All groups · average</option>
-      ${codes.map(c=>`<option value="${esc(c)}" ${code===c?'selected':''}>${esc(fullName(c))}</option>`).join("")}</select></label>`:"";
-    const env=!code?"Average share of waste diverted or input replaced":code.startsWith("WP")?"Share of waste diverted from disposal":"Share of input replaced by waste";
-    root.innerHTML=`<div class="reshead"><h2>${heading}</h2>${tabs}${picker}</div>
-      <section class="panel trends">
-        <div class="reshead"><b>Cumulative scores after round ${r}</b><small>${selected?'Change since round '+selected:'First completed round'}</small></div>
-        <div class="measures" aria-live="polite">
-          ${scoreMetric(0,"Environmental",env,current,previous)}
-          ${scoreMetric(1,"Economic",code?"Savings as a share of costs without contracts":"Average savings as a share of costs without contracts",current,previous)}
-        </div>
-        ${scoreChart(entries,selected)}
-      </section>
-      ${code ? roundBreakdown(entries,selected,code,data?req(data):null,expanded) : ""}
-      ${all?`<section class="panel ranks"><h2>Rankings after round ${r}</h2><small>Ranked by the sum of both cumulative scores.</small>${ranking(history[selected],code)}</section>`:""}`;
+    const codes=all?groups:[g.code], expanded=root.querySelector("details")?.open;
+    const tabs=`<div class="switch"><button data-scope="mine" aria-pressed="${!all}">My scores</button>
+      <button data-scope="all" aria-pressed="${all}">All groups</button></div>`;
+    root.innerHTML=`<div class="reshead"><h2>Results</h2>${master?"":tabs}</div>
+      <section class="panel compareplots"><div class="plothead"><div><b>Cumulative scores after round ${selected+1}</b>
+      <div class="axisnote">Select a round on either chart${all?" · Tap a group name to highlight both lines":""}</div></div>
+      ${all?`<div class="legend">${groups.map(c=>team(c,true)).join("")}</div>`:""}</div>
+      <div class="twoplots">${chart(0,codes)}${chart(1,codes)}</div></section>
+      ${master?report()+rankings():all?"":roundBreakdown(hist.map(h=>h[g.code]),selected,g.code,req(g.data),expanded)}`;
+    highlight();
     revealScoreRound();
   }
-  root.onchange=e=>{
-    if(e.target.id!=="scoreGroup") return;
-    root.dataset.compare=compare=e.target.value;
-    render();
-    $("scoreGroup").focus({preventScroll:true});
-  };
+
   root.onclick=e=>{
-    const button=e.target.closest('button');
-    if(!button) return;
-    if(button.dataset.index!==undefined) {
-      selected=Number(button.dataset.index);
-      if(selected===last) delete root.dataset.round;
+    const b=e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.mode) {
+      root.dataset.mode=b.dataset.mode;
+      cumulative=b.dataset.mode==="total";
+      const left=root.querySelector(".report .scroll").scrollLeft;
+      root.querySelector(".report").outerHTML=report();
+      root.querySelector(".report .scroll").scrollLeft=left;
+      root.querySelector("[data-mode][aria-pressed=true]").focus({preventScroll:true});
+      highlight();
+      return;
+    }
+    if (b.dataset.team) {
+      root.dataset.focus=focus=focus===b.dataset.team?"":b.dataset.team;
+      highlight();
+      return;
+    }
+    const index=[...root.querySelectorAll(".plot")].indexOf(b.closest(".plot"));
+    if (b.dataset.scope) {
+      groupTab=b.dataset.scope;
+      all=groupTab==="all";
+      root.dataset.focus=focus="";
+    } else if (b.dataset.r!==undefined) {
+      selected=+b.dataset.r;
+      if (selected===last) delete root.dataset.round;
       else root.dataset.round=selected;
-    } else if(button.dataset.scope) groupTab=button.dataset.scope;
-    else return;
+    } else return;
     render();
-    if(e.detail===0) root.querySelector(button.dataset.scope?'[data-scope][aria-pressed=true]':'[data-index][aria-pressed=true]').focus({preventScroll:true});
+    if (e.detail===0) {
+      const target=b.dataset.scope?root.querySelector("[data-scope][aria-pressed=true]"):root.querySelectorAll("[data-r][aria-pressed=true]")[index];
+      target?.focus({preventScroll:true});
+    }
   };
   render();
 }

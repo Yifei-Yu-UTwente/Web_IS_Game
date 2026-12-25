@@ -426,41 +426,88 @@ textarea{display:block;box-sizing:border-box;font:inherit;width:100%;margin:4px 
   <style>
 /* Group and game master results */
 #scores .reshead{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px}
-#scores h2,#scores .measures h3{margin:0}
+#scores h2{margin:0}
 #scores .switch button{margin:0 3px 3px 0;font-size:15px}
 #scores small{font-size:14px;font-weight:500;display:inline}
-.measures{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #cad7cf;padding:16px 0;gap:18px}
-.measures>div+div{padding-left:22px;border-left:2px solid #cad7cf}
-.measures h3{font-size:18px}
-.readout{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;font-weight:700;font-size:15px}
-.readout strong{font-size:36px;letter-spacing:-.04em}
-.explain,.axisnote{font-size:14px}
-.trend{position:relative;padding-bottom:38px}
-.trend svg{display:block;width:100%;fill:var(--k)}
-#scores .trend button{position:absolute;top:0;bottom:0;transform:translateX(-50%);width:15%;border:none;box-shadow:none;background:none;display:flex;justify-content:center;align-items:end;padding:0;margin:0}
-#scores .trend button:last-child,#scores .trend button:first-of-type{width:36px}
-.trend span{font-weight:bold;font-size:15px;border:2px solid transparent;padding:2px 8px;border-radius:6px}
-.trend button:is(:hover,[aria-pressed=true],:focus-visible) span{background:#ffd400;border-color:var(--k)}
-.axisnote{text-align:center;margin-top:8px}
 .breakdown details{border-top:1px solid #cad7cf;padding-top:12px}
 .breakdown p{margin:10px 0}
 .breakdown h2{font-size:22px}
-@media(max-width:640px){
-.measures{gap:9px}.measures>div+div{padding-left:10px}.measures h3{font-size:clamp(12px,3.8vw,16px)}.readout strong{font-size:28px}.readout,.explain{font-size:13px}.explain{margin-top:7px}
-#scores .reshead{margin-bottom:10px;gap:4px}
-#scores .switch button{font-size:13px}
+html{scrollbar-gutter:stable}
+.plothead,.legend{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.plothead{border-bottom:1px solid #cad7cf;padding-bottom:12px;min-height:44px}
+.twoplots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:16px}
+.twoplots>div+div{padding-left:20px;border-left:1px solid #cad7cf}
+#scores .twoplots h3{margin:0 0 5px;font-size:18px;text-transform:none;letter-spacing:0}
+.sub,.axisnote{font-size:14px}
+.lines{position:relative;margin-top:12px;padding-bottom:33px}
+.lines svg{display:block;width:100%;fill:var(--k)}
+#scores button[data-r]{position:absolute;top:0;bottom:0;transform:translateX(-50%);width:12%;border:none;box-shadow:none;background:none;display:flex;justify-content:center;align-items:end;padding:0;margin:0}
+.lines span{font-size:15px;border:2px solid transparent;padding:2px 8px;border-radius:6px}
+.lines button:is(:hover,[aria-pressed=true],:focus-visible) span{background:#ffd400;border-color:var(--k)}
+#scores button[data-team]{background:white;padding:2px 5px;box-shadow:none;border:1px solid transparent;font-size:15px;margin:0;transform:none;white-space:nowrap}
+#scores button[data-team]:is(:hover,[aria-pressed=true],:focus-visible),.picked td{background:#fff3be}
+#scores .legend button[aria-pressed=true]{border-color:var(--k)}
+.rankbox :is(th,td){padding:8px 5px;font-size:14px;text-align:center}
+.rankbox th{font-size:12px;letter-spacing:0}
+.rankbox table{width:100%;min-width:0}
+.myvalue{margin-top:8px;font-size:14px;font-weight:bold}
+.myvalue strong{font-size:30px;margin-right:8px}
+#scores .reshead{flex-wrap:nowrap}
+@media(max-width:900px){
+.twoplots{grid-template-columns:minmax(0,1fr)}
+.twoplots>div+div{padding:16px 0 0;border:0;border-top:1px solid #cad7cf}
+#scores .panel{padding:13px}
+#scores button[data-team]{font-size:13px;padding:2px}
+.legend{width:100%;gap:2px}
+.rankbox :is(th,td){padding:6px 2px;font-size:12px}
+.rankbox th{font-size:11px;text-transform:none}
+#scores .switch button{padding:6px}
+.sub,.axisnote{font-size:13px}
+}
+@media(min-width:901px){.twoplots{gap:0}.twoplots>div:first-child{padding-right:21px}}
+.plothead .axisnote{text-align:left;margin:3px 0 0;font-weight:400}
+.plothead{align-items:flex-start}
+.report .reshead{flex-wrap:wrap!important;margin-bottom:8px!important}
+.report .scroll{margin-top:14px;padding-right:0}
+.report table{font-variant-numeric:tabular-nums;width:100%;min-width:100%}
+.report :is(td,th){padding:8px 10px;text-align:right;font-size:14px;white-space:nowrap}
+.report :is(.code,.metric){text-align:left}
+.report .code{vertical-align:middle;position:sticky;left:0;background:white;z-index:1}
+.report thead .code{background:var(--k)}
+.report .metric{font-weight:500}
+.report tr:nth-child(odd) td{border-bottom:1px solid #d5dfd9}
+.report tr:nth-child(even) td,.report td.code{border-bottom:2px solid var(--k)}
+.report tbody tr:last-child td{border-bottom:none}
+.report td.activecol{background:#fff3be;font-weight:700}
+.report th.activecol{color:#ffd400}
+.report td.code.picked{background:#fff3be}
+.report th{font-size:12px}
+.report .switch{display:flex;gap:4px}
+@media(max-width:700px){
+.report .scroll{container-type:inline-size;scroll-snap-type:x mandatory;scroll-padding-left:168px}
+.report table{table-layout:fixed}
+.report thead th{font-size:11px;text-transform:none;letter-spacing:0;padding:8px 4px}
+.report .metric{width:100px}
+.report thead th:nth-child(n+3){scroll-snap-align:start;width:max(66px,calc(50cqw - 84px))}
+.report :is(.code,.metric){z-index:2}
+.report :is(td,th){padding:7px 5px;font-size:12px}
 }
 
-.trend-scroll{overflow-x:auto}
-#scores .score-picker{display:flex;align-items:center;gap:8px;flex-direction:row;margin:0;font-size:15px;max-width:100%}
-#scoreGroup{min-width:0;font-size:15px}
-.ranks .chosen td{background:#fff2bc;font-weight:700}
-.ranks h3{margin:18px 0 8px}
-@media(max-width:640px){
+.chart-scroll{overflow-x:auto;margin-top:auto}
+.lines span{padding:2px 5px}
+.plot{min-width:0;display:flex;flex-direction:column}
+#round + #scores{padding-top:16px}
+#scores .panel{min-width:0}
+.report .metric{position:sticky;left:86px;background:white}
+.report thead .metric{background:var(--k)}
+.report .code{width:86px;min-width:86px;max-width:86px}
+.report td.code button{padding:2px!important}
+@media(max-width:700px){
+ .report .metric{left:68px}
+ .report .code{width:68px;min-width:68px;max-width:68px}
+ #scores .reshead{gap:4px}
+ #scores .switch button{font-size:13px}
  #scores .panel{padding:13px}
- #scores .ranks :is(th,td){font-size:12px;padding:7px 4px;letter-spacing:0}
- #scores .reshead{flex-wrap:wrap}
- #scores .trend span{padding:2px 6px}
 }
 </style>
   </head>
@@ -533,6 +580,6 @@ textarea{display:block;box-sizing:border-box;font:inherit;width:100%;margin:4px 
     </script>
     <script src="supabase.js"></script>
     <script src="config.js"></script>
-    <script src="contracts.js?v=results-7"></script>
+    <script src="contracts.js?v=scores-8"></script>
   </body>
 </html>
