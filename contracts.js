@@ -333,16 +333,69 @@ async function fetchCompany(token) {
   return g;
 }
 
-let timer;
+// One refresh schedule for the current group or game master dashboard.
+// Schedule after a read finishes so a slow connection cannot pile up polls.
+let stopRefreshing = () => {};
+function watchGame(read, active, finished, isOpen, busy = () => false) {
+  stopRefreshing();
+  let timer, stopped = false, running = false, version = 0;
+
+  function stop() {
+    stopped = true;
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", visibilityChanged);
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (stopped || !active() || finished()) return stop();
+    if (!document.hidden) timer = setTimeout(poll, isOpen() ? 5000 : 15000);
+  }
+
+  // Explicit actions always refresh immediately, superseding older reads.
+  async function refreshNow() {
+    if (stopped || !active()) return;
+    clearTimeout(timer);
+    const current = ++version;
+    running = true;
+    try {
+      await read();
+    } finally {
+      if (current === version) {
+        running = false;
+        schedule();
+      }
+    }
+  }
+
+  function poll() {
+    if (stopped || !active() || finished()) return stop();
+    if (document.hidden || running) return;
+    if (busy()) return schedule();
+    return refreshNow();
+  }
+
+  function visibilityChanged() {
+    clearTimeout(timer);
+    if (!document.hidden) poll();
+  }
+
+  stopRefreshing = stop;
+  document.addEventListener("visibilitychange", visibilityChanged);
+  schedule();
+  return refreshNow;
+}
+
 let groupDashTab = "overview", contractPage = 1, activeGroup;
-async function group(token) {
+async function group(token, snapshot, roundOpen) {
   if (activeGroup !== token) {
     activeGroup = token;
     contractPage = 1;
     groupDashTab = "overview";
     groupTab = "mine";
   }
-  let g = await fetchCompany(token);
+  let g = snapshot ?? await fetchCompany(token);
+  if (location.hash.slice(1) !== token) return;
   if (!g) {
     $("app").replaceChildren();
     return;
@@ -356,7 +409,8 @@ async function group(token) {
     }
     return must(result);
   };
-  const open = await roundState();
+  const open = g.rnd >= PER.length ? false : snapshot ? roundOpen : await roundState();
+  if (location.hash.slice(1) !== token) return;
   const start = g.rnd,
     prod = g.role === "producer",
     canOffer = open && start < PER.length,
@@ -678,16 +732,19 @@ async function group(token) {
   };
 
   let latest = 0;
-  async function refresh() {
+  async function readGroup() {
     const request = ++latest;
     const next = must(await db.rpc("get_company", {p_token: token}));
     if (request !== latest || !dialog.isConnected) return;
-    const nextOpen = next && await roundState();
+    const nextOpen = next && next.rnd < PER.length ? await roundState() : false;
     if (request !== latest || !dialog.isConnected) return;
     if (!next || next.rnd !== start || open !== nextOpen ||
         JSON.stringify([next.params,next.data,next.partners]) !== JSON.stringify([g.params,g.data,g.partners])) {
-      clearInterval(timer);
-      return route();
+      stopRefreshing();
+      if (!next) return route();
+      // Rebuild the round with the data we just read, without fetching it twice.
+      say("");
+      return group(token, next, nextOpen);
     }
     const changed = JSON.stringify(g.contracts) !== JSON.stringify(next.contracts);
     const historyChanged = JSON.stringify(g.history) !== JSON.stringify(next.history);
@@ -705,14 +762,15 @@ async function group(token) {
   }
   renderContracts();
   showResults(g);
-  timer = setInterval(refresh, 5000);
+  const refresh = watchGame(readGroup, () => dialog.isConnected,
+    () => g.rnd >= PER.length, () => open);
 };
 
 // Game master dashboard and round controls
 async function renderManageGame(game) {
   const companies = await renderCompanies(game);
   if ($("pick")?.value !== game.id) return;
-  clearInterval(timer);
+  stopRefreshing();
   $("scores")?.remove();
   $("round")?.remove();
   $("list").insertAdjacentHTML(
@@ -745,7 +803,7 @@ async function renderManageGame(game) {
   const dialog = $("contractDialog");
   const active = () => panel.isConnected && $("pick")?.value === id;
   let g = game, ks = [], view = roundNumber(game)-1, page = 1;
-  let seen = "", busy = false, polling = false;
+  let seen = "", busy = false;
   const canEnd = k => k.status === "agreed" && k.last_rnd >= g.rnd;
   const pair = k => esc(k.producer) + " → " + esc(k.receiver);
 
@@ -849,7 +907,7 @@ async function renderManageGame(game) {
       must(await operation());
       if (active() && message) say(message);
     } finally {
-      try { if (active()) await paint(); }
+      try { if (active()) await refreshMaster(); }
       finally { busy = false; panel.inert = false; }
     }
   }
@@ -877,6 +935,7 @@ async function renderManageGame(game) {
   async function paint() {
     const request = ++generation;
     const next = must(await db.from("games").select("*").eq("id", id).single());
+    if (!active() || request !== generation) return;
     const contracts = must(await db.from("contracts").select("*").eq("game_id", id).order("created_at"));
     if (!active() || request !== generation) return;
     const snapshot = JSON.stringify([next.rnd, next.is_open, contracts]);
@@ -925,11 +984,9 @@ async function renderManageGame(game) {
     showResults(g, companies);
   }
   await paint();
-  if (active()) timer = setInterval(async () => {
-    if (busy || polling || !active()) return;
-    polling = true;
-    try { await paint(); } finally { polling = false; }
-  }, 5000);
+  if (!active()) return;
+  const refreshMaster = watchGame(paint, active, () => g.rnd >= PER.length,
+    () => g.is_open, () => busy);
 };
 
 async function renderMasterPage() {
@@ -1280,7 +1337,7 @@ function gameSelection(pick) {
   };
   collection.onchange = event => {
     pick.value = event.target.value;
-    clearInterval(timer);
+    stopRefreshing();
     $("list").replaceChildren();
     $("round")?.remove();
     $("scores")?.remove();
@@ -1289,7 +1346,7 @@ function gameSelection(pick) {
 }
 
 async function master() {
-  clearInterval(timer);
+  stopRefreshing();
   await renderMasterPage();
   const form = $("setup");
   if (!form) return;
@@ -1342,7 +1399,7 @@ window.addEventListener("unhandledrejection", (e) =>
 );
 
 const go = () => {
-  clearInterval(timer);
+  stopRefreshing();
   $("tabs")?.remove();
   setTitle();
   if (!db) return;
